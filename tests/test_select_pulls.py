@@ -2046,6 +2046,74 @@ class AntagonisticSelectionTest(SelectionCase):
         self.assertEqual([e["key"] for e in selection["pull_requests"]], ["beta-2"])
         self.assertEqual(selection["skip_counts"]["round_cap"], 1)
 
+    def run_with_rounds(self, earlier: int, *extra: str) -> dict[str, Any]:
+        """Select a named pull request this App reviewed ``earlier`` times."""
+        copilot = {
+            "user": {"login": "copilot-pull-request-reviewer[bot]", "type": "Bot"},
+            "state": "COMMENTED",
+            "commit_id": HEAD,
+            "body": CLEAN,
+        }
+        own = {
+            "user": {"login": f"{APP}[bot]", "type": "Bot"},
+            "state": "COMMENTED",
+        }
+        self.install(FakeGitHub())
+        self.add_bot("alpha", 1)
+        self.gh.reviews[("org/alpha", 1)] = [
+            copilot,
+            *({**own, "commit_id": f"{n:040x}"} for n in range(1, earlier + 1)),
+        ]
+        return self.run_antagonistic(
+            "--bot-slug", APP, "--pull-requests", "alpha#1", *extra
+        )
+
+    def test_the_default_cap_stays_at_three(self) -> None:
+        """Without max_rounds three reviews skip; the selection records null."""
+        for earlier, kept in ((2, ["alpha-1"]), (3, [])):
+            with self.subTest(earlier=earlier):
+                selection = self.run_with_rounds(earlier)
+                self.assertIsNone(selection["max_rounds"])
+                self.assertEqual([e["key"] for e in selection["pull_requests"]], kept)
+
+    def test_a_raised_cap_admits_rounds_up_to_it(self) -> None:
+        """max_rounds=5 admits at three and four reviews and skips at five."""
+        for earlier, kept in ((3, ["alpha-1"]), (4, ["alpha-1"]), (5, [])):
+            with self.subTest(earlier=earlier):
+                selection = self.run_with_rounds(earlier, "--max-rounds", "5")
+                self.assertEqual(selection["max_rounds"], 5)
+                self.assertEqual([e["key"] for e in selection["pull_requests"]], kept)
+                self.assertEqual(selection["skip_counts"]["round_cap"], 1 - len(kept))
+
+    def test_no_cap_admits_any_count(self) -> None:
+        """max_rounds=0 lifts the cap; the summary names the cap in effect."""
+        selection = self.run_with_rounds(12, "--max-rounds", "0")
+        self.assertEqual(selection["max_rounds"], 0)
+        self.assertEqual([e["key"] for e in selection["pull_requests"]], ["alpha-1"])
+        summary = outputs.summary_markdown(selection)
+        self.assertIn("Round cap set by the dispatch: none.", summary)
+        raised = outputs.summary_markdown({**selection, "max_rounds": 5})
+        self.assertIn("Round cap set by the dispatch: 5 reviews.", raised)
+        default = outputs.summary_markdown({**selection, "max_rounds": None})
+        self.assertNotIn("Round cap", default)
+
+    def test_max_rounds_is_refused_unless_well_formed_and_named(self) -> None:
+        """A malformed value, a scan or the approve mode cannot set it."""
+        self.add_bot("alpha", 1)
+        for extra, message in (
+            (("--max-rounds", "00", "--pull-requests", "alpha#1"), "1-999"),
+            (("--max-rounds", "1000", "--pull-requests", "alpha#1"), "1-999"),
+            (("--max-rounds", "5"), "needs named pull requests"),
+        ):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit) as caught:
+                self.run_antagonistic(*extra)
+            self.assertEqual(caught.exception.code, 1)
+            self.assertIn(message, self.stderr.getvalue())
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main("--max-rounds", "5", "--pull-requests", "alpha#1")
+        self.assertEqual(caught.exception.code, 1)
+        self.assertIn("antagonistic mode alone", self.stderr.getvalue())
+
     def test_the_selection_records_who_can_take_a_hand_back(self) -> None:
         """The hand-back list travels in selection.json for the applier."""
         authors = self.authors.parent / "handback.txt"

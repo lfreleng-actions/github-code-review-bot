@@ -18,7 +18,7 @@ from typing import Any, cast
 import comment_markdown as markdown
 import review_comments as comments
 import review_policy as policy
-from selection_rules import MAX_ROUNDS
+from selection_rules import MAX_ROUNDS, cap_of, cap_reached
 
 DEFAULT_BOT = "the antagonistic review bot"
 OPENING = "🤖 Antagonistic review by agent"
@@ -233,11 +233,27 @@ def review_marker(round_number: int, head_sha: str, run_id: int) -> str:
     )
 
 
-def round_note(round_number: int, handing_back: bool) -> str:
-    """The line that says which round this is and what happens next."""
-    where = f"Antagonistic round {round_number} of {MAX_ROUNDS}."
+def round_note(
+    round_number: int, handing_back: bool, max_rounds: int | None = None
+) -> str:
+    """The line that says which round this is and what happens next.
+
+    ``max_rounds`` is the dispatch's cap from the selection: None for
+    the default, 0 for none.
+    """
+    cap = cap_of(max_rounds)
+    if cap is None:
+        where = f"Antagonistic round {round_number} (no round cap set by the dispatch)."
+    elif cap == MAX_ROUNDS:
+        where = f"Antagonistic round {round_number} of {cap}."
+    else:
+        change = "raised" if cap > MAX_ROUNDS else "lowered"
+        where = (
+            f"Antagonistic round {round_number} of {cap}"
+            f" ({change} from {MAX_ROUNDS} by the dispatch)."
+        )
     if handing_back:
         return f"_{where} Revision requested from Code Monkey._"
-    if round_number >= MAX_ROUNDS:
+    if cap_reached(round_number, max_rounds):
         return f"_{where} That is the last one: a maintainer takes it from here._"
     return f"_{where}_"

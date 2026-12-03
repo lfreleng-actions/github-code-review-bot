@@ -356,7 +356,7 @@ records a count for every reason, zero included:
 | `copilot_pending`      | Copilot is a requested reviewer whose review has not arrived                                                                                                       |
 | `copilot_feedback`     | Unresolved review threads opened by Copilot                                                                                                                        |
 | `reviewer_feedback`    | Antagonistic mode alone: unresolved review threads opened by a maintainer or by this App (§19.2)                                                                   |
-| `round_cap`            | Antagonistic mode alone: this App has reviewed the pull request three times (§19.9)                                                                                |
+| `round_cap`            | Antagonistic mode alone: this App has reviewed the pull request up to its round cap, three unless a dispatch sets `max_rounds` (§19.9)                             |
 | `already_reviewed`     | Antagonistic mode alone: this App has a submitted review of the head (§19.2)                                                                                       |
 | `copilot_unreviewed`   | Antagonistic mode alone: no submitted Copilot review of the head itself (§19.2)                                                                                    |
 | `copilot_findings`     | Antagonistic mode alone: Copilot's latest review of the head is not clean: yellow, findings in its body, no assessment, or unreadable (§19.2)                      |
@@ -1007,6 +1007,7 @@ code working: a typed `needs-human` result and exit 0.
 | `max_concurrent_agents`                | `5`                                       | Review sessions at once, 1-30                                                                                       |
 | `max_runtime_minutes`                  | `20`                                      | Wall-clock budget per session, 1-120                                                                                |
 | `reassess`                             | `false`                                   | Review heads the ledger already records                                                                             |
+| `max_rounds`                           | `''`                                      | Antagonistic mode: reviews each named pull request may take; empty is 3, `0` no cap, else 1-999 (§19.9)             |
 | `skip_agent`                           | `false`                                   | Plumbing test: select and report without sessions                                                                   |
 | `harden_runner_egress`                 | `block`                                   | harden-runner policy for trusted jobs: `audit` or `block`                                                           |
 | `harden_runner_allowlist`              | `''`                                      | `harden-runner-block-action` config coordinate                                                                      |
@@ -1609,6 +1610,7 @@ against the trusted `selection.json`.
   "approve_tiers": ["low-risk", "trivial"],
   "bot_authors": [],
   "review_human_authors": false,
+  "max_rounds": null,
   "bot_login": "lf-releng-code-review-bot[bot]",
   "explicit_pull_requests": ["lfreleng-actions/repo#157"],
   "explicit_repositories": ["repo"],
@@ -2085,10 +2087,12 @@ None counts a review unless GitHub marks its author as a bot: logins
 compare without the `[bot]` suffix, and a human account named like
 the App or like Copilot must stand in for neither.
 
-- `round_cap`: this App has submitted three reviews of the pull
-  request, on any heads. The review and Code Monkey's revision can
-  feed each other (§19.9); after the third round a maintainer takes
-  over, and the pull request takes no further antagonistic review.
+- `round_cap`: this App's reviews of the pull request, on any heads,
+  have reached the round cap: three by default, or the `max_rounds`
+  a dispatch naming the pull request sets, with `0` setting no cap
+  (§19.9). The review and Code Monkey's revision can feed each
+  other; after the cap's last round a maintainer takes over, and the
+  pull request takes no further antagonistic review.
 - `already_reviewed`: this App has submitted a review of the head.
   GitHub keeps that review, so the review itself records which
   heads the mode has read: a ledger snapshot lost when more runs
@@ -2404,9 +2408,10 @@ that writes Code Monkey's changes, `reasoning_effort` and
 `max_ai_credits` (both empty by default, §7.2), `pull_requests`,
 `repositories`, `max_pull_requests` (default 10),
 `max_concurrent_agents` (default 5), `reassess`,
-`review_human_authors` (default off, §19.2) and `handback`
-(default on, §19.9). A schedule passes `review_human_authors` as
-`false`. It passes
+`review_human_authors` (default off, §19.2), `handback`
+(default on, §19.9) and `max_rounds` (default empty, §19.9). A
+schedule passes `review_human_authors` as `false` and `max_rounds`
+empty. It passes
 `mode: antagonistic` and `approve_tiers: none` as literals, and the
 antagonistic App's credentials (§10.1.1); the approving App's names
 appear nowhere in it, nor the antagonistic App's in the approve
@@ -2500,7 +2505,8 @@ review of the head is clean, Code Monkey dispatches this mode, whose
 selection confirms the review is clean (§19.2); this mode reviews
 and hands back; Code Monkey revises, and the cycle
 repeats. It ends after three antagonistic rounds per pull request,
-when a maintainer takes over.
+when a maintainer takes over, unless a dispatch raised or lifted
+that cap for the pull request.
 
 - **Who decides.** `comment_review.py comment`, at the live gate,
   counts this App's submitted reviews of the pull request on any head
@@ -2509,18 +2515,43 @@ when a maintainer takes over.
   act on (a finding, or a defect the summary names and flags with
   `summary_finding`), the author is in `config/handback-authors.txt`
   (Code Monkey alone: the Copilot coding agent has no revision
-  workflow to dispatch), and the round is under three. A human
-  author, reviewed under `review_human_authors` (§19.2), is never
-  handed back, whatever the list says. The review body
+  workflow to dispatch), and the round is under the cap: three, or
+  the dispatch's `max_rounds`; with no cap every round may hand
+  back. A human author, reviewed under
+  `review_human_authors` (§19.2), is never handed back, whatever the
+  list says. The review body
   names the round and, when it hands back, says it requests a revision
   from Code Monkey: the applier writes it before the hand-back job
-  dispatches anything, so it never claims a revision started. The third says a
-  maintainer takes it from there. A review that hands back ends with a
+  dispatches anything, so it never claims a revision started. It
+  names the cap, and says when a dispatch raised it ("round N of M
+  (raised from 3 by the dispatch)") or set none ("round N (no round
+  cap set by the dispatch)"), or lowered it below three ("lowered
+  from 3"). The cap's last round says a maintainer takes it from
+  there and never hands back. A review that hands back ends with a
   hidden marker,
   `<!-- antagonistic-handback round=N head=SHA run=RUN_ID -->`;
   one that does not ends with the run's review marker (§19.5).
-  The gate refuses a fourth review, and the selection skips such a
-  pull request as `round_cap` (§19.2).
+  The gate refuses a review past the cap, and the selection skips
+  such a pull request as `round_cap` (§19.2).
+- **Raising the cap.** Three is the default, and a run that does not
+  set `max_rounds` keeps it. A dispatch of
+  `code-review-antagonistic.yaml` that names pull requests may set
+  `max_rounds`: `N` (1 to 999) allows `N` antagonistic reviews in all,
+  and `0` sets no cap, so reviews and hand-backs continue until a
+  review is clean or another rule stops the loop. The select job
+  refuses, before any token mints, a value other than empty, `0` or
+  a decimal from 1 to 999 without a leading zero, any value in the
+  approve mode, and any value without named `pull_requests`, and
+  `select_pulls.py` refuses the same again, so a scan never runs with
+  a raised cap; a schedule passes it empty. The selection records it
+  as `max_rounds` (`null` for the default), and its summary names the
+  cap a dispatch set. `comment_review.py comment` reads the cap from
+  that digest-verified selection alone, never from a flag or a
+  result, so nothing the review job writes can raise it. Setting it
+  takes a dispatch, which needs `actions: write` on this repository:
+  a maintainer, or Code Monkey's dispatch token on an operator's
+  grant for that pull request. The hand-back and review markers carry any
+  round number unchanged.
 - **What authorises the dispatch.** A compromised review runner could
   upload a result artifact; the report marks one made outside the
   apply leg's upload step unverified and keeps it out of the ledger
@@ -2648,7 +2679,9 @@ when a maintainer takes over.
   a disagreement between two agents would spend those before a human
   saw it. Three antagonistic rounds give the authoring bot two
   chances to answer the findings, and leave the third review's
-  verdict for the maintainer.
+  verdict for the maintainer. A maintainer who has read those rounds
+  may allow more for a named pull request with `max_rounds`; the
+  default never rises without one.
 - **What Code Monkey must do.** A named pull request gets a revision
   round whatever its threads, but Code Monkey's packet reads the
   threads Copilot or a maintainer opened, and no others. Until it
@@ -2739,8 +2772,11 @@ notice and posts each one; two jobs at the end of
   `no_review`, `selection_failed`, `moved`, `cap` and
   `already_assessed` end by saying how to ask again: dispatch
   `code-review-antagonistic.yaml` in the workflow repository naming
-  the pull request, with `reassess` on. The numbers in `round_cap`
-  and `too_large` come from `MAX_ROUNDS`, `MAX_FILES` and
+  the pull request, with `reassess` on. The `round_cap` sentence
+  names no number, since a dispatch may raise the cap, and says how
+  to allow more: Code Monkey's revision dispatch with
+  `antagonistic_rounds`, or this mode's dispatch with `max_rounds`.
+  The numbers in `too_large` come from `MAX_FILES` and
   `MAX_DIFF_BYTES`.
 - **`post`.** Runs once per matrix entry with a token that can write
   pull requests on that one repository. An unknown reason, a head

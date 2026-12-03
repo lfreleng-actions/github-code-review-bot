@@ -61,8 +61,37 @@ CI_SKIPS = {"pending": "ci_pending", "failure": "ci_failing", "none": "ci_none"}
 INERT_REVIEW_STATES = frozenset({"PENDING", "DISMISSED"})
 # Antagonistic reviews one pull request takes, across all its heads,
 # before a maintainer must take over: the review and Code Monkey's
-# revision can feed each other, and this bounds the loop.
+# revision can feed each other, and this bounds the loop. A dispatch
+# naming pull requests may raise or lift it with ``max_rounds``.
 MAX_ROUNDS = 3
+
+
+def cap_of(max_rounds: int | None) -> int | None:
+    """The round cap in effect: the default, a dispatch's, or None for none."""
+    if max_rounds is None:
+        return MAX_ROUNDS
+    return None if max_rounds == 0 else max_rounds
+
+
+def cap_reached(rounds: int, max_rounds: int | None) -> bool:
+    """Whether ``rounds`` reviews leave no room under the cap in effect."""
+    cap = cap_of(max_rounds)
+    return cap is not None and rounds >= cap
+
+
+def max_rounds_of(selection: dict[str, Any]) -> int | None:
+    """The dispatch's round cap a selection records, checked.
+
+    None keeps the default cap, 0 lifts it, 1 to 999 sets it. The
+    applier reads it from the digest-verified selection alone, so no
+    result or flag can raise it.
+    """
+    value = selection.get("max_rounds")
+    if value is None:
+        return None
+    if type(value) is not int or not 0 <= value <= 999:
+        raise ValueError("selection max_rounds is not empty, 0 or 1-999")
+    return value
 
 
 class Skips:
@@ -101,7 +130,8 @@ class Rules:
     skips costs no paginated read. ``governing`` holds the folded
     names of the repositories the approve mode never reviews.
     ``human_authors`` is the antagonistic opt-in that keeps a named
-    pull request by an OWNER or MEMBER human.
+    pull request by an OWNER or MEMBER human. ``max_rounds`` is a
+    dispatch's round cap: None for the default, 0 for none.
     """
 
     mode: str
@@ -113,6 +143,7 @@ class Rules:
     bot_login: str | None = None
     human_authors: bool = False
     history: Callable[[str, int], list[dict[str, Any]]] | None = None
+    max_rounds: int | None = None
 
 
 def governing_skip(repo_name: str, rules: Rules) -> str | None:
@@ -306,7 +337,9 @@ def mode_skip(state: dict[str, Any], rules: Rules) -> str | None:
         if rules.history is not None
         else cast("list[dict[str, Any]]", state["reviews"])
     )
-    if rules.bot_login and rounds_by(reviews, rules.bot_login) >= MAX_ROUNDS:
+    if rules.bot_login and cap_reached(
+        rounds_by(reviews, rules.bot_login), rules.max_rounds
+    ):
         return "round_cap"
     if rules.bot_login and reviewed_by(reviews, rules.bot_login, state["head_sha"]):
         return "already_reviewed"
