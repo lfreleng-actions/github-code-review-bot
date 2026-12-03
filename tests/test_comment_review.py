@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 comment_review = import_module("comment_review")
 comments = import_module("review_comments")
 markdown = import_module("comment_markdown")
+MAX_ROUNDS = import_module("selection_rules").MAX_ROUNDS
 
 HEAD = "a" * 40
 MOVED = "b" * 40
@@ -820,8 +821,81 @@ class CommentCommandTests(Tree):
             result = self.comment("--handback")
         self.write.assert_not_called()
         self.assertEqual(result["verdict"], "refused")
-        self.assertIn("round cap of 3 is reached", result["reasons"][0])
+        self.assertIn(f"round cap of {MAX_ROUNDS} is reached", result["reasons"][0])
         self.assertIs(result["handback"], False)
+
+    def round_after(self, earlier: int, max_rounds: object) -> dict[str, Any]:
+        """Comment with hand-back on after ``earlier`` rounds under a dispatch cap."""
+        self.write_selection(selection(max_rounds=max_rounds))
+        self.replies = [{}]
+        self.history = [self.own_review(f"{n:040x}") for n in range(1, earlier + 1)]
+        with patch.object(
+            comment_review.pull_reads, "pull_state", return_value=live_state()
+        ):
+            return self.comment("--handback")
+
+    def test_a_raised_cap_hands_back_until_its_last_round(self) -> None:
+        """max_rounds=5: round 4 hands back, round 5 posts alone, 6 is refused."""
+        result = self.round_after(3, 5)
+        self.assertEqual((result["round"], result["handback"]), (4, True))
+        self.assertIn(
+            "_Antagonistic round 4 of 5 (raised from 3 by the dispatch)."
+            " Revision requested from Code Monkey._",
+            self.write.call_args.args[2]["body"],
+        )
+        result = self.round_after(4, 5)
+        self.assertEqual(result["verdict"], "commented")
+        self.assertEqual((result["round"], result["handback"]), (5, False))
+        self.assertIn(
+            "That is the last one: a maintainer takes it from here._",
+            self.write.call_args.args[2]["body"],
+        )
+        self.write.reset_mock()
+        result = self.round_after(5, 5)
+        self.write.assert_not_called()
+        self.assertEqual(result["verdict"], "refused")
+        self.assertIn("round cap of 5 is reached", result["reasons"][0])
+
+    def test_no_cap_hands_back_at_any_round(self) -> None:
+        """max_rounds=0: a seventh round with findings still hands back."""
+        result = self.round_after(6, 0)
+        self.assertEqual(result["verdict"], "commented")
+        self.assertEqual((result["round"], result["handback"]), (7, True))
+        self.assertIn(
+            "_Antagonistic round 7 (no round cap set by the dispatch)."
+            " Revision requested from Code Monkey._",
+            self.write.call_args.args[2]["body"],
+        )
+
+    def test_a_malformed_cap_in_the_selection_is_refused(self) -> None:
+        """Only null, 0 or 1-999 is a cap; anything else stops the applier."""
+        for bad in (-1, 1000, True, "5", 2.0):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as caught:
+                self.round_after(0, bad)
+            self.assertEqual(caught.exception.code, 1)
+
+    def test_the_round_note_names_the_cap_in_effect(self) -> None:
+        """Default, raised and lifted caps each read as the dispatch set them."""
+        note = comment_review.body.round_note
+        self.assertEqual(note(2, False), "_Antagonistic round 2 of 3._")
+        self.assertEqual(
+            note(3, False),
+            "_Antagonistic round 3 of 3. That is the last one: a maintainer"
+            " takes it from here._",
+        )
+        self.assertEqual(
+            note(4, False, 5),
+            "_Antagonistic round 4 of 5 (raised from 3 by the dispatch)._",
+        )
+        self.assertEqual(
+            note(5, False, 5),
+            "_Antagonistic round 5 of 5 (raised from 3 by the dispatch). That is"
+            " the last one: a maintainer takes it from here._",
+        )
+        self.assertEqual(
+            note(9, False, 0),
+            "_Antagonistic round 9 (no round cap set by the dispatch)._",
+        )
 
     def test_no_hand_back_without_cause_or_a_bot_that_can_revise(self) -> None:
         """Disabled, nothing found, or an author outside the hand-back list."""

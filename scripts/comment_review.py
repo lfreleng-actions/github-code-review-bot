@@ -29,8 +29,9 @@ import pull_reads
 import review_comments as comments
 import review_files as files
 import review_recovery as recovery
+import selection_rules as rules
 from selection_inputs import bot_identity
-from selection_rules import MAX_ROUNDS, live_author_reason, reviewed_by, rounds_by
+from selection_rules import live_author_reason, reviewed_by, rounds_by
 
 SCHEMA = 1
 # The only review event this mode sends. GitHub also accepts APPROVE
@@ -127,12 +128,13 @@ def handback_due(
 
     Only with something to act on, a finding on a line or a defect the
     summary names, only to a bot that can revise (the hand-back
-    authors), and never from the last round: after it, a maintainer
-    decides what happens next. A human author is never handed back,
-    whatever the list says: the maintainer reads the review and acts.
+    authors), and never from the cap's last round (with no cap, any
+    round may): after it, a maintainer decides what happens next. A
+    human author is never handed back: the maintainer reads and acts.
     """
     actionable = body.finding_count(check) > 0 or check.get("summary_finding") is True
-    if not actionable or round_number >= MAX_ROUNDS:
+    cap = rules.max_rounds_of(selection)
+    if not actionable or rules.cap_reached(round_number, cap):
         return False
     authors = cast("list[Any]", selection.get("handback_authors") or [])
     author = cast("dict[str, Any]", state.get("author") or {})
@@ -168,6 +170,7 @@ def gate_reasons(
     if author is not None:
         reasons.append(author)
     bot_login = selection.get("bot_login")
+    max_rounds = rules.max_rounds_of(selection)
     if (
         isinstance(bot_login, str)
         and bot_login
@@ -177,10 +180,11 @@ def gate_reasons(
     elif (
         isinstance(bot_login, str)
         and bot_login
-        and rounds_by(history, bot_login) >= MAX_ROUNDS
+        and rules.cap_reached(rounds_by(history, bot_login), max_rounds)
     ):
         reasons.append(
-            f"the round cap of {MAX_ROUNDS} is reached; a maintainer takes it from here"
+            f"the round cap of {rules.cap_of(max_rounds)} is reached;"
+            " a maintainer takes it from here"
         )
     return reasons
 
@@ -332,7 +336,7 @@ def comment_live(
             selection,
             args.run_url,
             args.run_id,
-            body.round_note(round_number, handing_back),
+            body.round_note(round_number, handing_back, rules.max_rounds_of(selection)),
             body.handback_marker(round_number, head, args.run_id)
             if handing_back
             else body.review_marker(round_number, head, args.run_id),

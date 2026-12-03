@@ -51,6 +51,10 @@ def summary_markdown(selection: dict[str, Any]) -> str:
         f"selected: {len(chosen)}; skipped: {sum(counts.values())}.",
         "",
     ]
+    max_rounds = selection.get("max_rounds")
+    if max_rounds is not None:
+        cap = f"{max_rounds} reviews" if max_rounds else "none"
+        lines += [f"Round cap set by the dispatch: {cap}.", ""]
     for entry in chosen:
         stale = cast("list[str]", entry.get("stale_statuses") or [])
         note = (

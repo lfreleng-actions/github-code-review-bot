@@ -56,6 +56,7 @@ from selection_inputs import (
     parse_human_authors,
     parse_max_ai_credits,
     parse_max_pull_requests,
+    parse_max_rounds,
     parse_mode,
     parse_pull_requests,
     parse_reasoning_effort,
@@ -339,6 +340,7 @@ def build_selection(args: argparse.Namespace) -> dict[str, Any]:
         reassess=bool(args.reassess),
         bot_login=reads.bot_login(args.bot_slug),
         history=history if mode == "antagonistic" else None,
+        max_rounds=parse_max_rounds(args.max_rounds, mode, targets),
     )
     skips = Skips()
     if targets:
@@ -367,6 +369,7 @@ def build_selection(args: argparse.Namespace) -> dict[str, Any]:
         "bot_authors": bot_authors,
         "handback_authors": handback_authors,
         "review_human_authors": rules.human_authors,
+        "max_rounds": rules.max_rounds,
         "bot_login": reads.bot_login(args.bot_slug),
         "explicit_pull_requests": [
             f"{args.org}/{name}#{number}" for name, number in targets
@@ -395,6 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--reassess", action="store_true")
     parser.add_argument("--review-human-authors", action="store_true")
+    parser.add_argument("--max-rounds", default="")
     parser.add_argument("--pull-requests", default="")
     parser.add_argument("--repositories", default="")
     parser.add_argument("--exclude-file", type=Path)

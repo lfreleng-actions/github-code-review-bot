@@ -1326,6 +1326,7 @@ class InputContracts(ReusableWorkflowCase):
                 "max_runtime_minutes",
                 "reassess",
                 "review_human_authors",
+                "max_rounds",
                 "skip_agent",
                 "harden_runner_egress",
                 "harden_runner_allowlist",
@@ -1653,6 +1654,7 @@ class AntagonisticCallerContracts(WorkflowCase):
                 "reassess",
                 "review_human_authors",
                 "handback",
+                "max_rounds",
             },
         )
         self.assertTrue(inputs["dry_run"]["default"])
@@ -2521,6 +2523,7 @@ class NoticeContracts(ReusableWorkflowCase):
             {
                 "COUNT": "${{ steps.pulls.outputs.count }}",
                 "HUMAN_AUTHORS": "${{ inputs.review_human_authors }}",
+                "MAX_ROUNDS": "${{ inputs.max_rounds }}",
             },
         )
         mint = self.steps("select").index(self.action("select", APP_TOKEN))
@@ -2842,8 +2845,8 @@ def load_workflow(path: Path) -> dict[str | bool, Any]:
     return cast(dict[str | bool, Any], yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
-class HumanAuthorContracts(ReusableWorkflowCase):
-    """The antagonistic opt-in for maintainers' pull requests (section 19.2)."""
+class SelectStepCase(ReusableWorkflowCase):
+    """Runs one select-job step's script under bash."""
 
     def run_step(self, name: str, env: dict[str, str]) -> tuple[int, str]:
         """Run one select-job step under bash; its exit code and output."""
@@ -2865,6 +2868,10 @@ class HumanAuthorContracts(ReusableWorkflowCase):
                 check=False,
             )
         return done.returncode, done.stdout + done.stderr
+
+
+class HumanAuthorContracts(SelectStepCase):
+    """The antagonistic opt-in for maintainers' pull requests (section 19.2)."""
 
     def check(self, mode: str, human: str) -> tuple[int, str]:
         """Run the input check for one mode and opt-in value."""
@@ -2972,6 +2979,107 @@ class HumanAuthorContracts(ReusableWorkflowCase):
         cron = load_workflow(CRON)
         self.assertNotIn(HUMAN_INPUT, cron[TRIGGERS]["workflow_dispatch"]["inputs"])
         self.assertNotIn(HUMAN_INPUT, cron["jobs"]["code-review"]["with"])
+
+
+class MaxRoundsContracts(SelectStepCase):
+    """A dispatch's round cap for named pull requests (section 19.9)."""
+
+    def check(self, mode: str, rounds: str) -> tuple[int, str]:
+        """Run the input check for one mode and round cap."""
+        return self.run_step(
+            "Check inputs",
+            {
+                "MAX_PRS": "20",
+                "STALE_MINUTES": "8",
+                "MAX_RUNTIME": "20",
+                "MAX_AGENTS": "5",
+                "MODEL": "claude-opus-5.5",
+                "REASONING_EFFORT": "",
+                "MAX_AI_CREDITS": "",
+                "MODE": mode,
+                "APPROVE_TIERS": "none",
+                "HUMAN_AUTHORS": "false",
+                "MAX_ROUNDS": rounds,
+            },
+        )
+
+    def bound(self, rounds: str, count: str) -> tuple[int, str]:
+        """Run the named pull request bound for one round cap and count."""
+        return self.run_step(
+            "Bound named pull requests",
+            {"HUMAN_AUTHORS": "false", "MAX_ROUNDS": rounds, "COUNT": count},
+        )
+
+    def test_both_workflows_declare_it_empty_by_default(self) -> None:
+        """A string input, empty unless a dispatch sets it."""
+        caller = load_workflow(ANTAGONISTIC)
+        for declared in (
+            self.triggers["workflow_call"]["inputs"]["max_rounds"],
+            caller[TRIGGERS]["workflow_dispatch"]["inputs"]["max_rounds"],
+        ):
+            self.assertEqual(declared["type"], "string")
+            self.assertEqual(declared["default"], "")
+
+    def test_a_schedule_passes_it_empty(self) -> None:
+        """The caller forwards a dispatch's value and nothing on a schedule."""
+        caller = load_workflow(ANTAGONISTIC)
+        self.assertEqual(
+            squash(str(caller["jobs"]["code-review"]["with"]["max_rounds"])),
+            "${{ github.event_name == 'workflow_dispatch'"
+            " && inputs.max_rounds || '' }}",
+        )
+
+    def test_the_check_accepts_empty_zero_and_1_to_999(self) -> None:
+        """The antagonistic mode takes each well-formed value."""
+        for rounds in ("", "0", "1", "5", "10", "999"):
+            with self.subTest(rounds=rounds):
+                code, output = self.check("antagonistic", rounds)
+                self.assertEqual(code, 0, output)
+
+    def test_the_check_refuses_a_malformed_value(self) -> None:
+        """A leading zero, a sign, four digits or text fails before any mint."""
+        for rounds in ("00", "05", "-1", "1000", "abc", " 5", "5 ", "1.5"):
+            with self.subTest(rounds=rounds):
+                code, output = self.check("antagonistic", rounds)
+                self.assertNotEqual(code, 0)
+                self.assertIn("max_rounds must be empty, 0 or 1-999", output)
+
+    def test_the_check_refuses_the_approve_mode(self) -> None:
+        """Any value in the approve mode fails; empty passes."""
+        code, output = self.check("approve", "5")
+        self.assertNotEqual(code, 0)
+        self.assertIn("max_rounds needs the antagonistic mode", output)
+        code, output = self.check("approve", "")
+        self.assertEqual(code, 0, output)
+
+    def test_the_bound_refuses_a_scan(self) -> None:
+        """A value with no named pull request fails; a named one passes."""
+        for rounds in ("0", "5"):
+            with self.subTest(rounds=rounds):
+                code, output = self.bound(rounds, "0")
+                self.assertNotEqual(code, 0)
+                self.assertIn("max_rounds needs named pull_requests", output)
+        for rounds, count in (("5", "1"), ("", "0")):
+            with self.subTest(rounds=rounds, count=count):
+                code, output = self.bound(rounds, count)
+                self.assertEqual(code, 0, output)
+
+    def test_the_value_reaches_the_selection_through_env(self) -> None:
+        """Every step that reads it does so from env, never inline."""
+        expected = "${{ inputs.max_rounds }}"
+        for name in (
+            "Check inputs",
+            "Bound named pull requests",
+            "Select pull requests",
+        ):
+            with self.subTest(step=name):
+                step = self.step("select", name)
+                self.assertEqual(step["env"]["MAX_ROUNDS"], expected)
+                self.assertNotIn("inputs.max_rounds", step["run"])
+        self.assertIn(
+            '--max-rounds "$MAX_ROUNDS"',
+            flatten(self.step("select", "Select pull requests")["run"]),
+        )
 
 
 class CommentPathContracts(unittest.TestCase):

@@ -210,6 +210,20 @@ class ClassificationTest(unittest.TestCase):
             ),
         )
 
+    def test_the_round_cap_sentence_says_how_to_allow_more(self) -> None:
+        """No fixed number: a cap may be raised, so the notice names both ways."""
+        self.assertEqual(
+            text.SENTENCES["round_cap"],
+            (
+                "This pull request has had every antagonistic review its round"
+                " cap allows; a maintainer takes it from here. To allow more,"
+                " dispatch Code Monkey's revision of this pull request with"
+                " `antagonistic_rounds`, or dispatch"
+                " `code-review-antagonistic.yaml` naming it with `max_rounds`.",
+                False,
+            ),
+        )
+
 
 class ListFromSelectionTest(Case):
     """``list --selection``: the selected heads left unreviewed, and named skips."""

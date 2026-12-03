@@ -13,7 +13,6 @@ from __future__ import annotations
 import re
 
 from pull_reads import MAX_DIFF_BYTES, MAX_FILES
-from selection_rules import MAX_ROUNDS
 
 ASK_AGAIN = (
     "To ask again, dispatch `code-review-antagonistic.yaml` in `{workflow}`"
@@ -69,8 +68,11 @@ SENTENCES: dict[str, tuple[str, bool]] = {
     "copilot_unreviewed": ("Copilot has not reviewed this head.", False),
     "copilot_findings": ("Copilot's latest review of this head is not clean.", False),
     "round_cap": (
-        f"This pull request has had its {MAX_ROUNDS} antagonistic reviews; a"
-        " maintainer takes it from here.",
+        "This pull request has had every antagonistic review its round cap"
+        " allows; a maintainer takes it from here. To allow more, dispatch"
+        " Code Monkey's revision of this pull request with"
+        " `antagonistic_rounds`, or dispatch `code-review-antagonistic.yaml`"
+        " naming it with `max_rounds`.",
         False,
     ),
     "too_large": (

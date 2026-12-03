@@ -93,9 +93,16 @@ on:
       handback:
         description: >-
           Hand reviewed Code Monkey pull requests back for a revision
-          round (three antagonistic rounds per pull request at most)
+          round (three antagonistic rounds per pull request by default;
+          max_rounds raises it per dispatch)
         type: boolean
         default: true
+      max_rounds:
+        description: >-
+          Antagonistic reviews each named pull request may take in all
+          (empty = 3, 0 = no cap); needs pull_requests
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -191,6 +198,11 @@ jobs:
       review_human_authors: >-
         ${{ github.event_name == 'workflow_dispatch'
         && inputs.review_human_authors || false }}
+      # A schedule keeps the default round cap; a raised one needs
+      # named pull requests, which the reusable workflow checks.
+      max_rounds: >-
+        ${{ github.event_name == 'workflow_dispatch'
+        && inputs.max_rounds || '' }}
       harden_runner_egress: 'block'
       # yamllint disable-line rule:line-length
       harden_runner_allowlist: '@6e6cab073a93c0d58e4e8846d44e1cbddbac975b'  # v0.21.0
@@ -200,8 +212,8 @@ jobs:
       github_app_client_id: "${{ vars.ANTAGONISTIC_APP_CLIENT_ID || '' }}"
       # Code Monkey's revision rounds, in this owner. The applier caps
       # the rounds, so the review and the revision cannot feed each
-      # other past three. A schedule hands back as the form's default
-      # does.
+      # other past three, or past the dispatch's max_rounds. A schedule
+      # hands back as the form's default does.
       handback_repository: >-
         ${{ (github.event_name != 'workflow_dispatch' || inputs.handback)
         && format('{0}/github-code-monkey-bot', github.repository_owner)

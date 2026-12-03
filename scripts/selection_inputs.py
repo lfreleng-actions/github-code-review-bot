@@ -205,6 +205,25 @@ def parse_human_authors(
     return enabled
 
 
+def parse_max_rounds(
+    text: str, mode: str, targets: list[tuple[str, int]]
+) -> int | None:
+    """Accept a dispatch's round cap: antagonistic, on named pull requests.
+
+    Empty keeps the default cap (None), ``0`` lifts it, and 1 to 999
+    sets it; a scan never runs with any of them.
+    """
+    if not text:
+        return None
+    if not re.fullmatch(r"0|[1-9][0-9]{0,2}", text):
+        raise SelectionError(f"max_rounds must be empty, 0 or 1-999, got {text!r}")
+    if mode != "antagonistic":
+        raise SelectionError("max_rounds applies to the antagonistic mode alone")
+    if not targets:
+        raise SelectionError("max_rounds needs named pull requests")
+    return int(text)
+
+
 def bot_identity(login: str) -> str:
     """Fold a bot login to one comparable form.
 
