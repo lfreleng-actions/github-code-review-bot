@@ -648,7 +648,7 @@ organisation `.github` repository, model backend included, built
 from harden-runner's audit records of 344 review sessions, every one
 of which reached those hosts and no other. The job loads it with
 `harden-runner-block-action` before harden-runner starts, pinned to
-the `.github` v0.22.0 commit.
+the commit of a `.github` release.
 
 The coordinate is a literal in the job, never an input, a variable
 or a dispatch field, and the job merges in no organisation list,

@@ -728,7 +728,7 @@ jobs:
       # Always block, with the allow-list for this one job: the six
       # hosts every audited review session reached, model backend
       # included. It lives in the organisation .github repository at
-      # bots/code_review.txt, pinned to the v0.22.0 commit. The
+      # bots/code_review.txt, pinned to a release commit. The
       # coordinate is a literal, never an input, variable or merged
       # list, so no caller can widen what the agent can reach, and
       # agent_not_ready keeps its default 'error' so the job fails

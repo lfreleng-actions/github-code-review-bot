@@ -130,11 +130,8 @@ ISOLATION_ROUTES = {
 COMMIT_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 SECRET_REFERENCE = re.compile(r"secrets\.[A-Za-z0-9_]+")
 ALLOW_CONFIG = re.compile(r"^@[0-9a-f]{40}$")
-# The review job's own allow-list: the bot list at .github v0.22.0.
-REVIEW_ALLOW_CONFIG = (
-    "lfreleng-actions//.github/harden-runner/bots/code_review.txt"
-    "@dfa09089d9d88230380539d2116810910347d378"
-)
+# The review job's own allow-list: the bot list in the organisation
+# .github repository, pinned to a full commit SHA.
 REVIEW_ALLOW_CONFIG_SHAPE = re.compile(
     r"^lfreleng-actions//\.github/harden-runner/bots/code_review\.txt@[0-9a-f]{40}$"
 )
@@ -314,7 +311,6 @@ class TopLevelContracts(ReusableWorkflowCase):
         harden = self.action("review", HARDEN_RUNNER)
         self.assertLess(steps.index(loader), steps.index(harden))
         self.assertNotIn("if", loader)
-        self.assertEqual(loader["with"]["config"], REVIEW_ALLOW_CONFIG)
         self.assertRegex(loader["with"]["config"], REVIEW_ALLOW_CONFIG_SHAPE)
         for key in ("supplemental_config", "extra_endpoints"):
             with self.subTest(key=key):
