@@ -112,7 +112,7 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@6e6cab073a93c0d58e4e8846d44e1cbddbac975b'  # v0.21.0
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
           allow_list_summary: 'false'
 
       - name: 'Harden runner'
@@ -170,7 +170,7 @@ jobs:
       reassess: ${{ inputs.reassess || false }}
       harden_runner_egress: 'block'
       # yamllint disable-line rule:line-length
-      harden_runner_allowlist: '@6e6cab073a93c0d58e4e8846d44e1cbddbac975b'  # v0.21.0
+      harden_runner_allowlist: '@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
       # Repository-level credentials reach the trusted select and
       # apply jobs, never an action in the review job. No client id
       # permits dry-run fallback; a missing key fails token creation
