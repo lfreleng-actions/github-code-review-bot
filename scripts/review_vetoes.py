@@ -16,6 +16,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pin_bumps import PIN_RULES, REQUIREMENTS_IN_RULE, REQUIREMENTS_TXT_RULE
+
 WORKFLOW_RE = re.compile(r"^\.github/workflows/[^/]+\.ya?ml$")
 ACTION_RE = re.compile(r"(?:^|/)action\.ya?ml$")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
@@ -36,21 +38,6 @@ LOCKFILE_NAMES = frozenset(
     }
 )
 REQUIREMENTS_RE = re.compile(r"^requirements[^/]*\.(txt|in)$")
-# A pip pin, a hash continuation, a comment or a blank line.
-REQUIREMENT_LINE_RE = re.compile(
-    r"^[+-]\s*(?:#.*|--hash=\S+\s*\\?|[A-Za-z0-9_.\[\]-]+(?:\[[^\]]*\])?"
-    r"\s*[=<>~!]=?[^\\#]*\\?\s*(?:#.*)?)?\s*$"
-)
-# A bare "=" is TOML assignment, not a version pin, so a changed
-# "[tool]" setting never passes as a dependency bump.
-PYPROJECT_LINE_RE = re.compile(
-    r'^[+-]\s*"?[A-Za-z0-9_.\[\]-]+\s*(\[[^\]]*\])?\s*(?:[<>~!]=?|==)[^"]*"?,?\s*$'
-)
-PACKAGE_JSON_LINE_RE = re.compile(r'^[+-]\s*"[^"]+":\s*"[~^]?\d[^"]*",?\s*$')
-GO_MOD_LINE_RE = re.compile(r"^[+-]\s+\S+\s+v\d\S*(\s*//.*)?$")
-CARGO_LINE_RE = re.compile(
-    r'^[+-]\s*[A-Za-z0-9_-]+\s*=\s*("[^"]*"|\{.*version\s*=.*\})\s*$'
-)
 PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
 REV_LINE_RE = re.compile(r"^[+-]\s*rev:\s+\S+(\s+#.*)?$")
 # A commit SHA or a version tag (v0.11.0.1-1, 1.2.3+build), maybe quoted.
@@ -272,11 +259,6 @@ def dockerfile_lines_pinned(lines: list[str]) -> bool:
     return True
 
 
-def every_line(pattern: re.Pattern[str]) -> Callable[[list[str]], bool]:
-    """A rule satisfied when every changed line matches one pattern."""
-    return lambda lines: all(pattern.match(line) for line in lines)
-
-
 def pre_commit_vetoes(path: str, patch: str) -> list[str]:
     """Vetoes for a pre-commit config: loose revs and hook changes.
 
@@ -319,26 +301,21 @@ def pre_commit_move(file: dict[str, Any]) -> str | None:
     return f"{path} renames {previous}, moving a pre-commit config"
 
 
-# Manifests whose only trivial change is a version pin, by basename.
-PIN_RULES: dict[str, Callable[[list[str]], bool]] = {
-    "pyproject.toml": every_line(PYPROJECT_LINE_RE),
-    "package.json": every_line(PACKAGE_JSON_LINE_RE),
-    "go.mod": every_line(GO_MOD_LINE_RE),
-    "Cargo.toml": every_line(CARGO_LINE_RE),
-}
+def pin_rule(path: str) -> Callable[[str], bool] | None:
+    """The bump rule a dependency manifest's patch must satisfy, or None."""
+    name = posixpath.basename(path)
+    if REQUIREMENTS_RE.match(name):
+        return REQUIREMENTS_TXT_RULE if name.endswith(".txt") else REQUIREMENTS_IN_RULE
+    return PIN_RULES.get(name)
 
 
 def line_rule(path: str) -> Callable[[list[str]], bool] | None:
     """The rule every changed line of a path must satisfy, or None."""
-    name = posixpath.basename(path)
-    if REQUIREMENTS_RE.match(name):
-        pinned = REQUIREMENT_LINE_RE if name.endswith(".txt") else PYPROJECT_LINE_RE
-        return every_line(pinned)
     if is_workflow_or_action(path):
         return uses_lines_pinned
-    if name.startswith("Dockerfile"):
+    if posixpath.basename(path).startswith("Dockerfile"):
         return dockerfile_lines_pinned
-    return PIN_RULES.get(name)
+    return None
 
 
 def file_is_trivial(file: dict[str, Any]) -> bool:
@@ -355,6 +332,9 @@ def file_is_trivial(file: dict[str, Any]) -> bool:
         return True
     if posixpath.basename(path) == PRE_COMMIT_CONFIG:
         return not pre_commit_vetoes(path, patch)
+    pins = pin_rule(path)
+    if pins is not None:
+        return pins(patch)
     rule = line_rule(path)
     return rule is not None and rule(changed_lines(patch))
 
