@@ -98,7 +98,13 @@ Every condition below holds:
   pre-commit autoupdate and Renovate style bumps, including `uses:`
   lines in workflows where the commit SHA and version comment
   change and nothing else), lockfiles, README and documentation,
-  comments, or pure formatting and typo fixes. Documentation here
+  comments, or pure formatting and typo fixes. A dependency pin
+  means the same dependency moving to another version in place:
+  adding, removing, renaming or moving a dependency to another
+  section, changing anything beside its version (an environment
+  marker, a source, a feature), a pip option line such as
+  `--extra-index-url` or `-r`, or a value that is not a version is
+  not `trivial`. Documentation here
   excludes agent instruction files such as `AGENTS.md` and
   `.github/copilot-instructions.md`, bot prompts (anything under a
   `prompt/` or `prompts/` directory, `PROMPT.md`), licences

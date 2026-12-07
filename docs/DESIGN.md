@@ -757,7 +757,30 @@ first two from `review_vetoes.py`:
    indentation, `uses:` lines in workflows and
    `action.y?ml` where the removed and added action paths pair up
    and every added ref is a 40-hex SHA, and `FROM` lines in a
-   `Dockerfile*` whose added form pins `@sha256:`. Plain `.txt`
+   `Dockerfile*` whose added form pins `@sha256:`. In the
+   dependency manifests (`requirements*`, `pyproject.toml`,
+   `package.json`, `go.mod`, `Cargo.toml`) a pin must also be a
+   bump of the same dependency. Each changed line splits into an
+   identifier (the Python package name and the set of its extras,
+   each after PEP 503 normalisation, the `package.json` key, the
+   `go.mod` module path, the `Cargo.toml` crate key) and a spec in
+   which every version token of the version field alone, a maximal
+   run of `[0-9][0-9A-Za-z.+-]*`, reads as one placeholder: the
+   Python specifiers before any `;`, the `package.json` value, the
+   `go.mod` version, the `Cargo.toml` string or the inline table's
+   `version` string. Everything else stays verbatim, so a changed
+   Python environment marker, `go.mod` comment, or `Cargo.toml`
+   `package`, `git`, `registry` or feature value keeps the pins
+   distinct. A `Cargo.toml` `{ version = "X" }` reads as `"X"`.
+   In each block of changed lines between context lines, the
+   removed and added pairs must form the same multiset, so a
+   dependency added, removed or renamed, or moved to another
+   section, is not trivial. In a requirements file the pairing
+   ignores a trailing `\` and a pip comment, and leaves out
+   `--hash=` continuations, comments and blank lines; any other
+   line starting with `-` is a pip option and never trivial. An
+   added `package.json` value must be a bare version,
+   `[~^]?[0-9][0-9A-Za-z.+-]*`. Plain `.txt`
    files are not documentation: allow-lists and pins end in `.txt`.
    A truncated or missing patch is not trivial unless the file is
    documentation. A change to code comments alone is not trivial
@@ -1444,6 +1467,7 @@ scripts/selection_inputs.py              input parsing contract
 scripts/selection_outputs.py             selection files and summary
 scripts/review_policy.py                 verdict extraction, check
 scripts/review_vetoes.py                 classifier and vetoes (§8.2)
+scripts/pin_bumps.py                     manifest pins as bumps (§8.2)
 scripts/review_files.py                  apply job file I/O, both modes
 scripts/apply_review.py                  check and approve (§8)
 scripts/review_comments.py               comment extraction, anchors (§19.5)
