@@ -58,6 +58,7 @@ SUDO_GATE = "Require sudo and containers off"
 REUSABLE_CALL = "$/.github/workflows/code-review.yaml"
 TRUSTED_JOBS = (
     "select",
+    "acknowledge",
     "outcomes",
     "apply",
     "report",
@@ -78,6 +79,7 @@ COMMENT_PATH = (
     "review_files",
     "review_notice",
     "notice_text",
+    "review_ack",
 )
 
 # setup-uv reads uv settings in its working directory and executes
@@ -523,8 +525,9 @@ class SelectContracts(ReusableWorkflowCase):
         """run_agent is false for plumbing runs and for runs that select nothing."""
         run = flatten(self.step("select", "Publish selection outputs")["run"])
         self.assertIn('[ "$SKIP_AGENT" != true ] && [ "$count" != 0 ]', run)
-        self.assertEqual(
-            self.jobs["review"]["if"], "needs.select.outputs.run_agent == 'true'"
+        self.assertIn(
+            "needs.select.outputs.run_agent == 'true'",
+            squash(str(self.jobs["review"]["if"])),
         )
 
     def test_select_publishes_the_full_provenance_set(self) -> None:
@@ -681,7 +684,9 @@ class MintProvenanceContracts(ReusableWorkflowCase):
             if "steps" in self.jobs[job]
             for step in self.actions(job, APP_TOKEN)
         ]
-        self.assertEqual({job for job, _ in mints}, {"select", "apply", "notify"})
+        self.assertEqual(
+            {job for job, _ in mints}, {"select", "apply", "notify", "acknowledge"}
+        )
         for job, step in mints:
             with self.subTest(job=job):
                 self.assertEqual(step["with"]["owner"], "${{ inputs.org }}")
@@ -698,27 +703,37 @@ class MintProvenanceContracts(ReusableWorkflowCase):
         self.assertEqual(mint["with"]["repositories"], "${{ matrix.repo_name }}")
 
     def test_notice_mint_is_the_apply_write_mint_and_no_more(self) -> None:
-        """The notify job mints once, for one matrix repository, with the
-        apply job's write grants exactly.
+        """The notify and acknowledge jobs each mint once, for one matrix
+        repository, with the apply job's write grants exactly.
         """
-        mint = self.action("notify", APP_TOKEN)
-        grants = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
         apply = self.action("apply", APP_TOKEN)
-        self.assertEqual(
-            grants,
-            {k: v for k, v in apply["with"].items() if k.startswith("permission-")},
-        )
-        self.assertEqual(
-            grants,
-            {
-                "permission-pull-requests": "write",
-                "permission-checks": "read",
-                "permission-statuses": "read",
-                "permission-metadata": "read",
-            },
-        )
-        self.assertEqual(mint["with"]["owner"], "${{ inputs.org }}")
-        self.assertEqual(mint["with"]["repositories"], "${{ matrix.repo_name }}")
+        for job in ("notify", "acknowledge"):
+            with self.subTest(job=job):
+                mint = self.action(job, APP_TOKEN)
+                grants = {
+                    k: v for k, v in mint["with"].items() if k.startswith("permission-")
+                }
+                self.assertEqual(
+                    grants,
+                    {
+                        k: v
+                        for k, v in apply["with"].items()
+                        if k.startswith("permission-")
+                    },
+                )
+                self.assertEqual(
+                    grants,
+                    {
+                        "permission-pull-requests": "write",
+                        "permission-checks": "read",
+                        "permission-statuses": "read",
+                        "permission-metadata": "read",
+                    },
+                )
+                self.assertEqual(mint["with"]["owner"], "${{ inputs.org }}")
+                self.assertEqual(
+                    mint["with"]["repositories"], "${{ matrix.repo_name }}"
+                )
 
 
 class ReviewContracts(ReusableWorkflowCase):
@@ -2817,14 +2832,156 @@ class NoticeContracts(ReusableWorkflowCase):
             flatten(post["run"]),
         )
 
-    def test_the_app_key_reaches_select_apply_and_notify_alone(self) -> None:
+    def test_the_app_key_reaches_select_apply_notify_and_acknowledge_alone(
+        self,
+    ) -> None:
         """No other job names the key."""
         holders = {
             job
             for job, body in self.jobs.items()
             if "secrets.github_app_private_key" in dumped(body)
         }
-        self.assertEqual(holders, {"select", "apply", "notify"})
+        self.assertEqual(holders, {"select", "apply", "notify", "acknowledge"})
+
+
+ACK_IF = (
+    "inputs.mode == 'antagonistic' && !inputs.dry_run &&"
+    " needs.select.outputs.gate == 'passed' &&"
+    " needs.select.outputs.run_agent == 'true'"
+)
+
+
+class AcknowledgeContracts(ReusableWorkflowCase):
+    """The acknowledgement job (docs/DESIGN.md section 19.11).
+
+    ``acknowledge`` mints the apply job's write grants for one selected
+    pull request and posts one issue comment before the review session
+    starts. Only live antagonistic runs past the gate run it, and its
+    result never decides whether the review runs.
+    """
+
+    def test_acknowledge_runs_live_antagonistic_runs_past_the_gate(self) -> None:
+        """One leg per selected pull request, none fail-fast."""
+        job = self.jobs["acknowledge"]
+        self.assertEqual(job["name"], "Acknowledge (${{ matrix.key }})")
+        self.assertEqual(job["needs"], "select")
+        self.assertEqual(squash(str(job["if"])), ACK_IF)
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        self.assertEqual(job["timeout-minutes"], 10)
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        self.assertEqual(
+            job["strategy"]["matrix"], "${{ fromJSON(needs.select.outputs.matrix) }}"
+        )
+
+    def test_acknowledge_shares_the_apply_jobs_per_pull_request_group(
+        self,
+    ) -> None:
+        """An acknowledgement waits for another run's write to the same
+        pull request.
+        """
+        concurrency = self.jobs["acknowledge"]["concurrency"]
+        self.assertEqual(
+            squash(str(concurrency["group"])), f"${{{{ {LIVE_APPLY_GROUP} }}}}"
+        )
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertEqual(concurrency["queue"], "max")
+
+    def test_review_waits_for_acknowledge_whatever_its_result(self) -> None:
+        """A skipped or failed acknowledgement costs no review."""
+        review = self.jobs["review"]
+        self.assertEqual(review["needs"], ["select", "acknowledge"])
+        condition = squash(str(review["if"]))
+        self.assertEqual(
+            condition,
+            "!cancelled() && needs.select.result == 'success' &&"
+            " needs.select.outputs.run_agent == 'true'",
+        )
+        self.assertNotIn("needs.acknowledge", dumped(review))
+        self.assertEqual(self.actions("review", APP_TOKEN), [])
+        self.assertNotIn("secrets.github_app_private_key", dumped(review))
+
+    def test_acknowledge_checks_the_matrix_before_the_mint(self) -> None:
+        """Every matrix value by shape, the owner against the trusted org."""
+        provenance = self.step("acknowledge", "Require trusted provenance")
+        self.assertEqual(provenance["env"]["ORG"], "${{ inputs.org }}")
+        for value in (
+            "key",
+            "repository",
+            "repo_name",
+            "number",
+            "head_sha",
+            "head_repository",
+        ):
+            with self.subTest(value=value):
+                self.assertIn(f"${{{{ matrix.{value} }}}}", provenance["env"].values())
+        self.assertIn('[ "${owner,,}" = "${ORG,,}" ]', flatten(provenance["run"]))
+        self.assertLess(
+            self.position("acknowledge", "Require trusted provenance"),
+            self.position("acknowledge", "ack-token"),
+        )
+        checkout = self.action("acknowledge", CHECKOUT)
+        self.assertEqual(
+            checkout["with"]["ref"], "${{ needs.select.outputs.assets_sha }}"
+        )
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+
+    def test_acknowledge_checks_the_identity_before_the_write(self) -> None:
+        """The minted slug meets the mode's App config before the post."""
+        identity = self.step(
+            "acknowledge", "Pre-flight: acknowledgement token identity"
+        )
+        self.assertEqual(
+            identity["env"],
+            {
+                "MINTED_SLUG": "${{ steps.ack-token.outputs.app-slug }}",
+                "BOT_CONFIG": "${{ needs.select.outputs.bot_config }}",
+            },
+        )
+        self.assertIn(
+            'preflight.py identity --config "review-assets/$BOT_CONFIG"'
+            ' --minted-slug "$MINTED_SLUG"',
+            flatten(identity["run"]),
+        )
+        order = [
+            self.position("acknowledge", "ack-token"),
+            self.position("acknowledge", "Pre-flight: acknowledgement token identity"),
+            self.position("acknowledge", "Post the acknowledgement"),
+        ]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(len(self.actions("acknowledge", APP_TOKEN)), 1)
+
+    def test_the_acknowledgement_post_step_alone_holds_the_token(self) -> None:
+        """It posts with the matrix values, the minted slug and the run."""
+        post = self.step("acknowledge", "Post the acknowledgement")
+        holders = [
+            step.get("name")
+            for step in self.steps("acknowledge")
+            if "steps.ack-token.outputs.token" in dumped(step)
+        ]
+        self.assertEqual(holders, ["Post the acknowledgement"])
+        self.assertEqual(
+            post["env"]["GH_TOKEN"], "${{ steps.ack-token.outputs.token }}"
+        )
+        self.assertEqual(
+            post["env"]["BOT_SLUG"], "${{ steps.ack-token.outputs.app-slug }}"
+        )
+        self.assertEqual(post["env"]["RUN_ID"], "${{ github.run_id }}")
+        self.assertEqual(post["env"]["WORKFLOW_REPOSITORY"], "${{ github.repository }}")
+        self.assertEqual(
+            post["env"]["RUN_URL"],
+            "${{ github.server_url }}/${{ github.repository }}"
+            "/actions/runs/${{ github.run_id }}",
+        )
+        self.assertNotIn("${{", post["run"])
+        self.assertEqual(
+            flatten(post["run"]),
+            "python3 review-assets/scripts/review_ack.py post"
+            ' --repository "$REPOSITORY" --number "$NUMBER"'
+            ' --head "$HEAD_SHA" --bot-slug "$BOT_SLUG"'
+            ' --run-id "$RUN_ID" --run-url "$RUN_URL" --org "$ORG"'
+            ' --workflow-repository "$WORKFLOW_REPOSITORY"'
+            ' --summary "$GITHUB_STEP_SUMMARY"',
+        )
 
 
 FAKE_PYTHON = """#!/bin/bash

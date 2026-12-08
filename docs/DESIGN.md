@@ -49,9 +49,10 @@ read and in what they write:
   approve. This document describes it throughout, except §19.
 - **antagonistic**: pull requests opened by the bots
   `config/antagonistic-authors.txt` lists; the trusted job may post
-  one comment review, and never approves, and a live run posts one
-  notice comment on each pull request it left without a review
-  (§19.10).
+  one comment review, and never approves. A live run posts one
+  acknowledgement comment on each pull request it takes for review
+  (§19.11) and one notice comment on each pull request it left
+  without a review (§19.10).
 
 In the approve mode, review open, human-authored, non-draft pull
 requests across the
@@ -176,6 +177,13 @@ once every review entry ends. It lists the run's jobs once and hands
 the apply matrix a map from each key to its leg's session outcome
 (§18.5).
 
+In a live antagonistic run past its gate, one trusted
+**acknowledge** job runs between select and review, once per
+selected pull request. It mints the apply job's write grants for that
+one repository and posts one acknowledgement comment before the
+session starts (§19.11). The review job waits for it whatever its
+result.
+
 In a live antagonistic run two more trusted jobs follow apply. The
 **notices** job lists, with the job-native token and no App key, the
 pull requests the run left without a review. The **notify** job runs
@@ -235,7 +243,8 @@ references them.
 ### 4.3 What the design does not trust the caller with
 
 The `owner` of every token mint is `inputs.org`, and the
-`repositories` of each write mint, apply's and notify's, is a single
+`repositories` of each write mint, apply's, notify's and
+acknowledge's, is a single
 matrix repository name recorded by a trusted job. No mint takes its owner or
 scope from a pull request, an issue, agent output or a config file.
 The contract tests pin both, and the pre-flight gate re-runs those
@@ -267,6 +276,7 @@ run closed.
 | After the read mint  | `GET /repos/{this}` with the token shows no `push`, `maintain` or `admin`                                                | A read mint that obtained more than it asked for                                                                                                                                                               |
 | Before the write     | The write mint's `app-slug` equals the mode's App config                                                                 | The same, on the token that can write                                                                                                                                                                          |
 | Before the notice    | The notice mint's `app-slug` equals the mode's App config                                                                | The same, on the notify job's token                                                                                                                                                                            |
+| Before the ack       | The acknowledgement mint's `app-slug` equals the mode's App config                                                       | The same, on the acknowledge job's token                                                                                                                                                                       |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -279,8 +289,9 @@ fails is a run that must not proceed, and the error annotation names
 the check without quoting what the check read.
 
 Once the last pre-flight step passes, the select job sets its `gate`
-output to `passed`. The review notice jobs run on that output
-(§19.10), so a run the gate stopped posts nothing. Before the gate,
+output to `passed`. The review notice jobs and the acknowledge job
+run on that output (§19.10, §19.11), so a run the gate stopped
+posts nothing. Before the gate,
 directly after splitting `pull_requests`, the select job refuses a
 run that names more than 256 pull requests, the most one notice
 matrix holds.
@@ -878,8 +889,9 @@ the offline check accepted the verdict and a client id exists. It
 mints for `matrix.repo_name` alone with `pull-requests: write`. Every other
 path runs `apply_review.py apply` with the job-native token, which
 cannot approve anything. In the approve mode this is the run's one
-write; a live antagonistic run makes a second, a notice from the
-notify job (§19.10).
+write; a live antagonistic run makes two more: an acknowledgement
+from the acknowledge job before the session (§19.11) and a notice
+from the notify job (§19.10).
 
 `apply` re-reads the pull request with the same GraphQL query the
 selection used and refuses, with a reason each, unless the pull
@@ -1213,15 +1225,17 @@ Repository permissions the App needs, and no others:
 
 <!-- markdownlint-enable MD013 -->
 
-Three mints, each the least its step needs. Select mints
+Four mints, each the least its step needs. Select mints
 `pull-requests`, `contents`, `checks`, `statuses` and `metadata` at
 `read`, scoped to the named repositories when any and
 organisation-wide for a scan. Apply mints `pull-requests: write`
 plus the three reads for `matrix.repo_name` alone, on the live
 path and after the offline check accepted the verdict. Notify, in a
 live antagonistic run, mints the same write grants for one
-`matrix.repo_name` to post a notice (§19.10). The App key appears in
-the select, apply and notify jobs as an input to the token action
+`matrix.repo_name` to post a notice (§19.10), and acknowledge mints
+them again to post an acknowledgement (§19.11). The App key appears
+in the select, apply, notify and acknowledge jobs as an input to the
+token action
 and nowhere else; the review job's steps reference neither
 the key nor an App token.
 
@@ -1248,10 +1262,11 @@ whatever its event. The split is the lesson of §10.1 applied again:
   `pull-requests: write`. What keeps this App from approving is the
   code: `comment_review.post`, the applier's write, refuses any
   event but `COMMENT` at the call, and its tests assert `COMMENT` on
-  every write they see (§19.5). The App's other write is a notice,
-  an issue comment, which can neither approve nor request changes
-  (§19.10). Leaving the App out of every ruleset that honours
-  approvals is the second line, should that code change.
+  every write they see (§19.5). The App's other writes are a notice
+  and an acknowledgement, issue comments, which can neither approve
+  nor request changes (§19.10, §19.11). Leaving the App out of every
+  ruleset that honours approvals is the second line, should that
+  code change.
 
 ### 10.2 The model credential
 
@@ -1438,7 +1453,8 @@ whatever the result's provenance.
 
 ```text
 .github/workflows/code-review.yaml       reusable workflow, both modes;
-                                         review notices (§19.10)
+                                         review notices (§19.10),
+                                         acknowledgements (§19.11)
 .github/workflows/code-review-cron.yaml  approve schedule and dispatch
 .github/workflows/code-review-antagonistic.yaml
                                          antagonistic dispatch (§19)
@@ -1483,6 +1499,7 @@ scripts/review_recovery.py               review read-back by marker (§8.3)
 scripts/handback.py                      hand-back list (§19.9)
 scripts/review_notice.py                 review notice list and post (§19.10)
 scripts/notice_text.py                   its reasons, sentences and marker
+scripts/review_ack.py                    review acknowledgement post (§19.11)
 scripts/result_fetch.py                  bounded result gather, provenance (§12)
 scripts/result_binding.py                results bound to the selection
 scripts/review_report.py                 report and new ledger
@@ -1508,7 +1525,8 @@ fix them there first.
 The suite holds one test file per script module that owns a
 contract (`agent_outcome`, `apply_review`, `artifact_fetch`,
 `bot_evidence`, `bot_github`, `comment_review`, `handback`, `ledger`,
-`preflight`, `pull_reads`, `review_comments`, `review_notice`,
+`preflight`, `pull_reads`, `review_ack`, `review_comments`,
+`review_notice`,
 `review_policy`, `review_report`, `review_verdict`, `select_pulls`)
 plus `test_workflow.py`, which
 pins the workflow facts the scripts rely on: which job holds which
@@ -2504,7 +2522,8 @@ Scheduled runs share the caller group `code-review-antagonistic-scan`
 with `queue: max`, so slots run one at a time and none cancels or
 waits on a dispatch; in the reusable workflow every antagonistic run
 keeps its per-run group. The apply job's lock per pull request
-(§19.5), which the notify job shares (§19.10), serialises the writes
+(§19.5), which the notify and acknowledge jobs share (§19.10,
+§19.11), serialises the writes
 across runs instead, and the live re-read and the ledger stop a head
 from taking two reviews.
 
@@ -2890,3 +2909,58 @@ notice and posts each one; two jobs at the end of
   request. `review_notice` and `notice_text` are in the comment path
   `tests/test_workflow.py` scans, so the tripwire for `APPROVE`,
   `REQUEST_CHANGES` and an import of `apply_review` covers them.
+
+### 19.11 Acknowledgement
+
+When a live run takes a pull request for review, a session can take
+minutes to post its verdict. Until then nothing on the pull request
+says a review is coming. Before the review job's session starts, the
+run posts one acknowledgement on each selected pull request, under
+the antagonistic App. `scripts/review_ack.py` posts it; the
+acknowledge job in `code-review.yaml` runs it.
+
+- **The job.** `acknowledge` needs select and runs once per entry of
+  the selection matrix, in a live antagonistic run whose select job
+  set its `gate` output and chose to run the agent. The approve mode
+  and dry runs never comment. It checks every matrix value by shape
+  and the repository's owner against `inputs.org`, mints the apply
+  job's write grants for that one repository, checks the minted slug
+  against the mode's App config, and runs `post` in the one step that
+  holds the token. It shares the apply job's lock per pull request
+  with `queue: max`, as notify does.
+- **It never holds up a review.** The review job needs select and
+  acknowledge, and runs when the run was not cancelled, select
+  succeeded and select chose to run the agent. It never reads
+  acknowledge's result, so a skipped or failed acknowledgement costs
+  no review, and the review job still holds no App key.
+- **A comment, never a review.** For the reason §19.10 gives, the
+  acknowledgement is an issue comment: it counts as no round
+  (`rounds_by`) and reviews no head (`reviewed_by`). This is the
+  mode's third write, by the maintainers' decision.
+- **`post`.** A repository outside `--org`, a head that is not a
+  commit SHA, an invalid App slug, or a run URL other than
+  `https://github.com/<--workflow-repository>/actions/runs/<run id>`
+  is a usage error, before any read. It re-reads the pull request and posts when
+  all three conditions hold: the pull request is open, its head is
+  still the entry's, and this App has posted no acknowledgement for
+  the same head and run. A comment counts as one when GitHub types its
+  author `Bot`, its login folds to this App's, and its body ends with
+  the marker naming that head and run, so a human who copies the
+  marker suppresses nothing and a re-run of the job posts no second
+  one. A new run, or a new head, posts again. Posting and not posting
+  both exit 0 and print one line saying which and why, which
+  `--summary` also receives; a GitHub failure exits 1.
+- **The one write.** `review_ack.post` sends
+  `POST repos/{repository}/issues/{number}/comments` and refuses any
+  other endpoint before the call. After a transient failure it
+  recovers through `review_recovery.post_once`: it looks once for the
+  marker naming this head and run, takes the acknowledgement as
+  posted when it finds one, and never sends again.
+- **The body.** Fixed text and values the script validated: the head,
+  the run URL and the bot login. It holds no text from the pull
+  request, a session or a result. It ends with
+  `<!-- antagonistic-ack head=SHA run=RUN_ID -->`, which matches
+  neither this bot's review, hand-back and notice markers nor Code
+  Monkey's round footer. `review_ack` is in the comment path
+  `tests/test_workflow.py` scans, so the tripwire for `APPROVE`,
+  `REQUEST_CHANGES` and an import of `apply_review` covers it.
