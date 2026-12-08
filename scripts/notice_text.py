@@ -46,27 +46,11 @@ SENTENCES: dict[str, tuple[str, bool]] = {
     ),
     "draft": ("The pull request is a draft, and this mode reviews none.", False),
     "conflicting": ("The head conflicts with its base branch.", False),
-    "changes_requested": ("A reviewer has requested changes.", False),
     "already_approved": (
         "A reviewer has already approved this head, and this mode leaves an"
         " approved head alone.",
         False,
     ),
-    "copilot_pending": (
-        "Copilot's review of this head has been requested and has not arrived.",
-        False,
-    ),
-    "copilot_feedback": (
-        "Copilot review threads on this pull request are unresolved.",
-        False,
-    ),
-    "reviewer_feedback": (
-        "A maintainer's or this bot's review threads on this pull request are"
-        " unresolved.",
-        False,
-    ),
-    "copilot_unreviewed": ("Copilot has not reviewed this head.", False),
-    "copilot_findings": ("Copilot's latest review of this head is not clean.", False),
     "round_cap": (
         "This pull request has had every antagonistic review its round cap"
         " allows; a maintainer takes it from here. To allow more, dispatch"
@@ -86,7 +70,8 @@ OWN_REASONS = frozenset({"no_review", "selection_failed"})
 NOTIFYING = frozenset(SENTENCES) - OWN_REASONS
 # The skip reasons that never do: the pull request is not this mode's
 # to review, is closed, or carries this App's review of the head; the
-# rest are the reasons the approve mode alone records.
+# review feedback rules, which hold back a scan alone and so never meet
+# a named pull request; and the reasons the approve mode alone records.
 SILENT = frozenset(
     {
         "repository",
@@ -94,6 +79,12 @@ SILENT = frozenset(
         "human_author",
         "closed",
         "already_reviewed",
+        "changes_requested",
+        "copilot_pending",
+        "copilot_feedback",
+        "reviewer_feedback",
+        "copilot_unreviewed",
+        "copilot_findings",
         "governing_repository",
         "untrusted_author",
         "ci_pending",

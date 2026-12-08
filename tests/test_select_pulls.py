@@ -1917,15 +1917,109 @@ class AntagonisticSelectionTest(SelectionCase):
         selection = self.run_antagonistic()
         self.assertEqual([e["key"] for e in selection["pull_requests"]], ["alpha-1"])
 
-    def test_a_named_pull_request_with_an_open_thread_is_skipped(self) -> None:
-        """Naming the pull request does not lift the rule."""
+    def test_a_named_pull_request_with_an_open_thread_is_selected(self) -> None:
+        """Naming the pull request asks for its review, whatever is open on it."""
         self.add_bot(
             "alpha",
             1,
             reviewThreads={"nodes": [open_thread("olivia", association="OWNER")]},
         )
         selection = self.run_antagonistic("--pull-requests", "alpha#1")
-        self.assert_only_skip(selection, "reviewer_feedback")
+        self.assertEqual([e["key"] for e in selection["pull_requests"]], ["alpha-1"])
+
+    def test_named_pull_requests_skip_no_review_feedback_rule(self) -> None:
+        """Each feedback rule that holds a scan back admits a named pull request."""
+        copilot = {
+            "requestedReviewer": {
+                "__typename": "Bot",
+                "login": "copilot-pull-request-reviewer",
+            }
+        }
+        yellow = bot_review(
+            "copilot-pull-request-reviewer", body=BODIES["v2-yellow-first-current"]
+        )
+        cases: dict[str, tuple[str, dict[str, Any]]] = {
+            "changes requested": (
+                "changes_requested",
+                {
+                    "reviews": {
+                        "nodes": [
+                            *COPILOT_ON_HEAD["nodes"],
+                            review("olivia", "CHANGES_REQUESTED"),
+                        ]
+                    }
+                },
+            ),
+            "copilot pending": (
+                "copilot_pending",
+                {"reviewRequests": {"nodes": [copilot]}},
+            ),
+            "copilot thread": (
+                "copilot_feedback",
+                {
+                    "reviewThreads": {
+                        "nodes": [open_thread("copilot-pull-request-reviewer", "Bot")]
+                    }
+                },
+            ),
+            "maintainer thread": (
+                "reviewer_feedback",
+                {
+                    "reviewThreads": {
+                        "nodes": [open_thread("mel", association="MEMBER")]
+                    }
+                },
+            ),
+            "copilot unreviewed": ("copilot_unreviewed", {"reviews": {"nodes": []}}),
+            "copilot findings": ("copilot_findings", {"reviews": {"nodes": [yellow]}}),
+        }
+        for name, (reason, overrides) in cases.items():
+            with self.subTest(name=name):
+                self.install(FakeGitHub())
+                self.add_bot("alpha", 1, **overrides)
+                scanned = self.run_antagonistic("--bot-slug", APP)
+                self.assert_only_skip(scanned, reason)
+                named = self.run_antagonistic(
+                    "--bot-slug", APP, "--pull-requests", "alpha#1"
+                )
+                self.assertEqual(
+                    [e["key"] for e in named["pull_requests"]], ["alpha-1"]
+                )
+                self.assertEqual(named["skipped"], [])
+
+    def test_a_named_pull_request_still_meets_the_other_rules(self) -> None:
+        """A draft, a reviewed head or the round cap still skips a named one."""
+        own = bot_review(APP)
+        for name, overrides, reason in (
+            ("draft", {"isDraft": True}, "draft"),
+            (
+                "reviewed head",
+                {"reviews": {"nodes": [*COPILOT_ON_HEAD["nodes"], own]}},
+                "already_reviewed",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.install(FakeGitHub())
+                self.add_bot("alpha", 1, **overrides)
+                selection = self.run_antagonistic(
+                    "--bot-slug", APP, "--pull-requests", "alpha#1"
+                )
+                self.assert_only_skip(selection, reason)
+        self.assertEqual(self.run_with_rounds(3)["skip_counts"]["round_cap"], 1)
+
+    def test_named_approve_mode_still_waits_on_feedback(self) -> None:
+        """The lift is the antagonistic mode's alone: an approval still waits."""
+        self.gh.add(
+            "alpha",
+            1,
+            reviewRequests={
+                "nodes": [
+                    {"requestedReviewer": {"__typename": "Bot", "login": "Copilot"}}
+                ]
+            },
+        )
+        selection, _, _ = self.run_main("--pull-requests", "alpha#1")
+        self.assert_only_skip(selection, "copilot_pending")
 
     def test_approve_mode_never_gives_the_reviewer_reason(self) -> None:
         """The approve mode keeps its rules: a maintainer's thread holds nothing."""

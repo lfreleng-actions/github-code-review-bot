@@ -198,17 +198,18 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(text.NOTIFYING | text.SILENT, frozenset(rules.SKIP_REASONS))
         self.assertFalse(text.NOTIFYING & text.SILENT)
 
-    def test_an_open_reviewer_thread_notifies_without_asking_again(self) -> None:
-        """``reviewer_feedback`` is a rule skip: a sentence, no ask-again."""
-        self.assertIn("reviewer_feedback", text.NOTIFYING)
-        self.assertEqual(
-            text.SENTENCES["reviewer_feedback"],
-            (
-                "A maintainer's or this bot's review threads on this pull"
-                " request are unresolved.",
-                False,
-            ),
-        )
+    def test_the_review_feedback_rules_owe_no_notice(self) -> None:
+        """They hold back a scan alone, so no named pull request meets them."""
+        feedback = {
+            "changes_requested",
+            "copilot_pending",
+            "copilot_feedback",
+            "reviewer_feedback",
+            "copilot_unreviewed",
+            "copilot_findings",
+        }
+        self.assertLessEqual(feedback, text.SILENT)
+        self.assertFalse(feedback & set(text.SENTENCES))
 
     def test_the_round_cap_sentence_says_how_to_allow_more(self) -> None:
         """No fixed number: a cap may be raised, so the notice names both ways."""

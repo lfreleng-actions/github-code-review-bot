@@ -412,10 +412,15 @@ skips the pull request as `moved` and the next run takes it.
 The default cap is 20 pull requests; `0` lifts it to the matrix
 limit of 256.
 
-Named pull requests bypass the exclusion list and the search,
-nothing else. Every other rule applies to them, so an operator
+Named pull requests bypass the exclusion list and the search. In the
+antagonistic mode they also bypass the review feedback rules
+(`changes_requested`, `copilot_pending`, `copilot_feedback`,
+`reviewer_feedback`, `copilot_unreviewed` and `copilot_findings`,
+§19.2): naming a pull request is an explicit request for its review.
+Every other rule applies to them, so an operator
 cannot push a draft, a red build, an outside author's change or a
-change to a governing repository through by naming it. A named
+change to a governing repository through by naming it, and in the
+approve mode open feedback still holds a named pull request. A named
 pull request that the token cannot read is an operator error; the
 same failure during a scan is an operational error. Both fail the
 run.
@@ -2117,9 +2122,9 @@ deleted account stands in for nobody. Copilot's threads keep
 (`pull_reads.pull_state`) reads the opening comment of the first 100
 threads, its author and its `authorAssociation`, as it does for
 Copilot's. Code Monkey nominates no head on which such a thread is
-open (its `scripts/thread_reads.py`), and a review of one would cost
-one of the pull request's rounds and tend to raise again what the
-thread already holds.
+open (its `scripts/thread_reads.py`), and in a scan a review of one
+would cost one of the pull request's rounds and tend to raise again
+what the thread already holds.
 
 Four more rules apply to this mode alone, after the thread rules.
 All read the pull request's full review history, a paginated read the
@@ -2156,13 +2161,24 @@ the App or like Copilot must stand in for neither.
   clean one.
 
 With `copilot_pending`, `copilot_feedback` and `reviewer_feedback`,
-the mode reads a head once Copilot has reviewed that head clean and
+a scan reads a head once Copilot has reviewed that head clean and
 none of Copilot, a maintainer and this App holds an open thread, and
-not before. The rule holds at every entry point: a
-scheduled scan, a maintainer's dispatch, and Code Monkey's dispatch
-after its own classifier found the review clean (§19.7). A caller
-saying the review was clean does not make it so, and the check runs
-before any agent session starts. The approve mode does not read the
+not before. A scan reviews the heads nobody asked for, so it waits
+for the authoring bot's review cycle to end clean.
+
+**Named pull requests skip the feedback rules.** A dispatch naming
+a pull request, whether a maintainer's or Code Monkey's (§19.7), is
+an explicit request for the review, and the selection never turns
+it down for feedback still open on the head: `changes_requested`,
+`copilot_pending`, `copilot_feedback`, `reviewer_feedback`,
+`copilot_unreviewed` and `copilot_findings` all lift
+(`selection_rules.waits_on_feedback`). Every other rule still holds a
+named pull request, the author rule, `round_cap` and
+`already_reviewed` included. Code Monkey keeps its own gate: it
+nominates a head once its classifier finds Copilot's review of
+that head clean and no maintainer's or this App's thread is open,
+and not before (§19.7), so its own requests arrive clean. The approve mode keeps
+every rule for named pull requests too, does not read the review
 body, and does not apply `reviewer_feedback`.
 
 The selection keeps the body of Copilot's reviews from the history
@@ -2476,7 +2492,7 @@ carries the gate and the review job needs it, so a slot with the
 variable unset skips both. Code Monkey asks for this review itself
 at the end of a round, and the scan exists for a head that turned
 clean some other way, which happens less often than every hour:
-every four hours is enough. The §19.2 rules admit a head once
+every four hours is enough. The §19.2 rules admit a scanned head once
 Copilot has reviewed it clean and none of Copilot, a maintainer and
 this App holds an open thread (`reviewer_feedback`), skip a head
 this App has read, and stop at the round cap, so a scan reviews the
@@ -2496,10 +2512,12 @@ from taking two reviews.
 A dispatcher needs `actions: write` on this repository and nothing
 else. Code Monkey dispatches with its own credential, sending the
 pull requests whose Copilot review of the current head its own
-classifier finds clean. The selection checks that again with the
-same classifier (`copilot_findings`, §19.2), as it does for every
-other dispatch and for a scan, so a dispatch cannot vouch for a
-review:
+classifier finds clean. The selection does not check that again: a
+dispatch naming pull requests is an explicit request, and the
+feedback rules lift for it (§19.2), whoever sends it. A forged or
+mistaken request costs one session and one of the pull request's
+rounds, which a maintainer could spend by dispatching by hand anyway;
+the round cap and `already_reviewed` still bound it:
 
 ```bash
 gh workflow run code-review-antagonistic.yaml \
@@ -2543,9 +2561,9 @@ scan again without touching the dispatch path.
 A review with findings on a Code Monkey pull request goes back to
 Code Monkey for a revision round, without waiting for a maintainer.
 The loop runs: Code Monkey publishes; Copilot reviews; once its
-review of the head is clean, Code Monkey dispatches this mode, whose
-selection confirms the review is clean (§19.2); this mode reviews
-and hands back; Code Monkey revises, and the cycle
+review of the head is clean, Code Monkey dispatches this mode, which
+reviews the named head without re-checking that review (§19.2) and
+hands back; Code Monkey revises, and the cycle
 repeats. It ends after three antagonistic rounds per pull request,
 when a maintainer takes over, unless a dispatch raised or lifted
 that cap for the pull request.
@@ -2804,12 +2822,14 @@ notice and posts each one; two jobs at the end of
   reason and classifies every skip reason of §5 as notifying or
   silent, and a test fails when a rule added later is neither.
   Notifying: `moved`, `cap`, `already_assessed`, `draft`,
-  `conflicting`, `changes_requested`, `already_approved`,
-  `copilot_pending`, `copilot_feedback`, `reviewer_feedback`,
-  `copilot_unreviewed`, `copilot_findings`, `round_cap` and
+  `conflicting`, `already_approved`, `round_cap` and
   `too_large`, with the notice's own `no_review` and
   `selection_failed`. Silent: `repository`,
-  `bot_author`, `human_author`, `closed` and `already_reviewed`, and
+  `bot_author`, `human_author`, `closed` and `already_reviewed`; the
+  review feedback rules (`changes_requested`, `copilot_pending`,
+  `copilot_feedback`, `reviewer_feedback`, `copilot_unreviewed` and
+  `copilot_findings`), which skip a scanned pull request alone and so
+  never meet a named one (§19.2); and
   the reasons the approve mode alone records. The sentences for
   `no_review`, `selection_failed`, `moved`, `cap` and
   `already_assessed` end by saying how to ask again: dispatch

@@ -131,7 +131,9 @@ class Rules:
     names of the repositories the approve mode never reviews.
     ``human_authors`` is the antagonistic opt-in that keeps a named
     pull request by an OWNER or MEMBER human. ``max_rounds`` is a
-    dispatch's round cap: None for the default, 0 for none.
+    dispatch's round cap: None for the default, 0 for none. ``named``
+    is set when the dispatch named the pull requests, which in the
+    antagonistic mode lifts the review feedback rules.
     """
 
     mode: str
@@ -144,6 +146,7 @@ class Rules:
     human_authors: bool = False
     history: Callable[[str, int], list[dict[str, Any]]] | None = None
     max_rounds: int | None = None
+    named: bool = False
 
 
 def governing_skip(repo_name: str, rules: Rules) -> str | None:
@@ -320,15 +323,28 @@ def rounds_by(reviews: list[dict[str, Any]], login: str) -> int:
     )
 
 
+def waits_on_feedback(rules: Rules) -> bool:
+    """Whether open review feedback holds the pull request back.
+
+    The approve mode always waits: an approval must not land over a
+    request for changes or an open thread. So does an antagonistic
+    scan, which reads the heads Code Monkey would have nominated once
+    its own review cycle ended clean. A dispatch naming the pull
+    request is an explicit request for the second read, and is never
+    turned down for feedback still open on it.
+    """
+    return not (rules.mode == "antagonistic" and rules.named)
+
+
 def mode_skip(state: dict[str, Any], rules: Rules) -> str | None:
     """The rules one mode applies and the other does not.
 
     The approve mode waits for green CI, which an approval relies on.
-    The antagonistic mode reviews a head once, and only after Copilot
-    has reviewed it clean: a review of an earlier head, or none, does
-    not count, and neither does one whose body still reports findings.
-    It reads the full review history, since the state query's last 100
-    reviews can miss an old one of this head.
+    The antagonistic mode reviews a head once, and in a scan only after
+    Copilot has reviewed it clean: a review of an earlier head, or none,
+    does not count, and neither does one whose body still reports
+    findings. It reads the full review history, since the state query's
+    last 100 reviews can miss an old one of this head.
     """
     if rules.mode == "approve":
         return CI_SKIPS.get(str(state["ci"]))
@@ -343,6 +359,8 @@ def mode_skip(state: dict[str, Any], rules: Rules) -> str | None:
         return "round_cap"
     if rules.bot_login and reviewed_by(reviews, rules.bot_login, state["head_sha"]):
         return "already_reviewed"
+    if not waits_on_feedback(rules):
+        return None
     copilot = latest_copilot_review(reviews, state["head_sha"])
     if copilot is None:
         return "copilot_unreviewed"
@@ -377,17 +395,22 @@ def first_skip(state: dict[str, Any], rules: Rules) -> str | None:
         return "draft"
     if state["mergeable"] == "CONFLICTING":
         return "conflicting"
-    if state["changes_requested"]:
+    feedback = waits_on_feedback(rules)
+    if feedback and state["changes_requested"]:
         return "changes_requested"
     if state["approved_by"]:
         return "already_approved"
-    if any(reads.is_copilot(login) for login in state["review_requests"]):
+    if feedback and any(reads.is_copilot(login) for login in state["review_requests"]):
         return "copilot_pending"
-    if state["unresolved_copilot_threads"]:
+    if feedback and state["unresolved_copilot_threads"]:
         return "copilot_feedback"
-    if rules.mode == "antagonistic" and any(
-        reviewer_thread(opener, rules.bot_login)
-        for opener in state["unresolved_thread_authors"]
+    if (
+        feedback
+        and rules.mode == "antagonistic"
+        and any(
+            reviewer_thread(opener, rules.bot_login)
+            for opener in state["unresolved_thread_authors"]
+        )
     ):
         return "reviewer_feedback"
     by_mode = mode_skip(state, rules)
