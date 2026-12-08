@@ -711,10 +711,145 @@ jobs:
           retention-days: 7
           if-no-files-found: 'error'
 
+  # One acknowledgement per selected pull request, under the
+  # antagonistic App, before any review session starts: the mode's
+  # third write, an issue comment that can neither approve nor request
+  # changes (docs/DESIGN.md section 19.11). Live antagonistic runs past
+  # the gate alone; the approve mode and dry runs never comment. It
+  # shares the apply job's lock for a live antagonistic write, as
+  # notify does.
+  acknowledge:
+    name: 'Acknowledge (${{ matrix.key }})'
+    needs: select
+    if: >-
+      inputs.mode == 'antagonistic' && !inputs.dry_run &&
+      needs.select.outputs.gate == 'passed' &&
+      needs.select.outputs.run_agent == 'true'
+    concurrency:
+      group: >-
+        ${{ format('code-review-antagonistic-apply-{0}-{1}',
+        matrix.repository, matrix.number) }}
+      cancel-in-progress: false
+      queue: max
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    permissions:
+      contents: read  # Checkout the acknowledgement poster
+    steps:
+      - name: 'Load egress allow-list'
+        if: inputs.harden_runner_egress == 'block'
+        # yamllint disable-line rule:line-length
+        uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
+        with:
+          config: "${{ inputs.harden_runner_allowlist }}"
+          # yamllint disable-line rule:line-length
+          supplemental_config: "${{ inputs.harden_runner_supplemental_allowlist }}"
+          # A caller naming a list depends on it, so its absence fails
+          # here rather than at the first blocked connection.
+          # yamllint disable-line rule:line-length
+          supplemental_required: "${{ inputs.harden_runner_supplemental_allowlist != '' && 'true' || 'false' }}"
+          # yamllint disable-line rule:line-length
+          supplemental_unpinned: "${{ inputs.harden_runner_supplemental_unpinned && 'true' || 'false' }}"
+          extra_endpoints: "${{ inputs.harden_runner_extra_endpoints }}"
+          allow_list_summary: 'false'
+
+      - name: 'Harden runner'
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c  # v2.23.0
+        with:
+          egress-policy: "${{ inputs.harden_runner_egress }}"
+          allowed-endpoints: "${{ env.CONNECTION_ALLOW_LIST }}"
+
+      # The matrix came from a trusted job; its values are checked by
+      # shape anyway, and the repository against the trusted owner,
+      # before any of them scopes a token.
+      - name: 'Require trusted provenance'
+        env:
+          ORG: "${{ inputs.org }}"
+          ASSETS_SHA: "${{ needs.select.outputs.assets_sha }}"
+          KEY: "${{ matrix.key }}"
+          REPOSITORY: "${{ matrix.repository }}"
+          REPO_NAME: "${{ matrix.repo_name }}"
+          NUMBER: "${{ matrix.number }}"
+          HEAD_SHA: "${{ matrix.head_sha }}"
+          HEAD_REPOSITORY: "${{ matrix.head_repository }}"
+        run: |
+          [[ "$ASSETS_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$KEY" =~ ^[A-Za-z0-9_.-]+$ ]]
+          repo_re='^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
+          [[ "$REPOSITORY" =~ $repo_re ]]
+          [[ "$HEAD_REPOSITORY" =~ $repo_re ]]
+          [ "${REPOSITORY#*/}" = "$REPO_NAME" ]
+          owner="${REPOSITORY%%/*}"
+          [ "${owner,,}" = "${ORG,,}" ]
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+      - name: 'Checkout acknowledgement poster'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: "${{ inputs.assets_repository }}"
+          ref: "${{ needs.select.outputs.assets_sha }}"
+          path: 'review-assets'
+          persist-credentials: false
+
+      # Notify's mint, for the one repository: an issue comment on a
+      # pull request needs Pull requests: write.
+      - name: 'Mint acknowledgement token'
+        id: ack-token
+        # yamllint disable-line rule:line-length
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: "${{ inputs.github_app_client_id }}"
+          private-key: "${{ secrets.github_app_private_key }}"
+          owner: "${{ inputs.org }}"
+          repositories: "${{ matrix.repo_name }}"
+          permission-pull-requests: 'write'
+          permission-checks: 'read'
+          permission-statuses: 'read'
+          permission-metadata: 'read'
+
+      - name: 'Pre-flight: acknowledgement token identity'
+        env:
+          MINTED_SLUG: "${{ steps.ack-token.outputs.app-slug }}"
+          BOT_CONFIG: "${{ needs.select.outputs.bot_config }}"
+        run: |
+          python3 review-assets/scripts/preflight.py identity \
+            --config "review-assets/$BOT_CONFIG" --minted-slug "$MINTED_SLUG"
+
+      - name: 'Post the acknowledgement'
+        env:
+          GH_TOKEN: "${{ steps.ack-token.outputs.token }}"
+          ORG: "${{ inputs.org }}"
+          REPOSITORY: "${{ matrix.repository }}"
+          NUMBER: "${{ matrix.number }}"
+          HEAD_SHA: "${{ matrix.head_sha }}"
+          BOT_SLUG: "${{ steps.ack-token.outputs.app-slug }}"
+          RUN_ID: "${{ github.run_id }}"
+          # yamllint disable-line rule:line-length
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          WORKFLOW_REPOSITORY: "${{ github.repository }}"
+        run: |
+          python3 review-assets/scripts/review_ack.py post \
+            --repository "$REPOSITORY" --number "$NUMBER" \
+            --head "$HEAD_SHA" --bot-slug "$BOT_SLUG" \
+            --run-id "$RUN_ID" --run-url "$RUN_URL" --org "$ORG" \
+            --workflow-repository "$WORKFLOW_REPOSITORY" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+  # Runs once the acknowledgements finish, whatever their result: a
+  # skipped one (the approve mode, a dry run) or a failed one costs no
+  # review.
   review:
     name: 'Review (${{ matrix.key }})'
-    needs: 'select'
-    if: needs.select.outputs.run_agent == 'true'
+    needs: [select, acknowledge]
+    if: >-
+      !cancelled() && needs.select.result == 'success' &&
+      needs.select.outputs.run_agent == 'true'
     runs-on: 'ubuntu-latest'
     # Session budget plus toolchain setup and artifact upload.
     timeout-minutes: ${{ fromJSON(needs.select.outputs.review_timeout) }}

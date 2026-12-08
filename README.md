@@ -27,9 +27,10 @@ organisation, in two modes:
   pull request. A Code Monkey pull request with findings goes back to
   Code Monkey for a revision round, for three antagonistic rounds by
   default, which a dispatch naming the pull request may raise; after
-  that a maintainer takes over. When a live run leaves
-  a named or selected pull request without a review, it posts one
-  notice comment saying why. A dispatch with `review_human_authors`
+  that a maintainer takes over. A live run posts one comment on each
+  pull request it takes for review, before the session starts, and
+  when it leaves a named or selected pull request without a review,
+  it posts one notice comment saying why. A dispatch with `review_human_authors`
   on also reviews the named pull requests that an OWNER or MEMBER
   opened; those never go back for a revision round.
 
@@ -79,10 +80,11 @@ diff lines rather than a tier, and Apply checks each anchor against
 the diff and posts one `COMMENT` review under a second App that
 never approves. A separate job then hands Code Monkey's reviewed pull
 requests back to it for revision, under a round cap of three by
-default, raised per dispatch. In a live
-run, two more jobs list the pull requests the run left without a
-review and post one notice comment on each, under the same App. See
-[`docs/DESIGN.md` §19](docs/DESIGN.md).
+default, raised per dispatch. In a live run, an Acknowledge job
+first comments on each selected pull request that its review has
+started, and two more jobs list the pull requests the run left
+without a review and post one notice comment on each, under the same
+App. See [`docs/DESIGN.md` §19](docs/DESIGN.md).
 
 ## Schedule and dispatch
 
