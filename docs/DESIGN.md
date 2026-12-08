@@ -1426,7 +1426,7 @@ whatever the result's provenance.
 | Two antagonistic dispatches name one pull request        | Possible second comment review             | Apply locks per pull request across live runs and queues the rest; each re-read sees the review before it          |
 | Antagonistic scan slot outlasts the hour                 | Next slot would overlap it                 | The scan group runs slots one at a time and `queue: max` keeps each waiting; dispatches stay in their own groups   |
 | A listed commit status never completes                   | Rollup stays `PENDING`; `ci_pending`       | Past `stale_status_minutes` CI follows the other checks (§5)                                                       |
-| Antagonistic run skips a pull request it names           | No review; the bot says nothing            | Notify posts a notice with the skip reason on each named pull request owed one (§19.10)                            |
+| Antagonistic run skips a pull request it names           | No review; the bot says nothing            | Notify posts the skip reason on each named pull request, whoever authored it, bar `repository` (§19.10)            |
 | Antagonistic session fails or apply refuses the verdict  | No review on a selected head               | Notify posts a `no_review` notice on that head; the run's summary says which step failed                           |
 | Base moves during an antagonistic session                | Apply refuses with "base moved"            | Notify posts a `no_review` notice; the next run reviews the new base                                               |
 | Antagonistic selection fails after the gate              | No session starts                          | Notices lists the named pull requests itself; notify posts `selection_failed` on each                              |
@@ -2100,8 +2100,7 @@ pull requests: the reusable workflow refuses it in the approve mode
 and with an empty `pull_requests`, and `select_pulls.py` refuses it
 again, so it never widens a scan. The selection records it, the live
 gate (§19.5) applies the same rule, and the report header shows it.
-Such a pull request is never handed back (§19.9) and gets no review
-notice (§19.10): the maintainer who named it reads the review.
+Such a pull request is never handed back (§19.9).
 
 The CI rules (`ci_pending`, `ci_failing`, `ci_none`) do not apply.
 They exist because an approval relies on green CI; a comment does
@@ -2810,22 +2809,27 @@ notice and posts each one; two jobs at the end of
   With `--pull-requests`, it takes the run's own input, for a run
   whose select job failed after its pre-flight gate: it parses the
   text against `--org` as selection does and reads each pull request
-  once, for its state, author and head alone: the job's token holds
+  once, for its head alone: the job's token holds
   `pull-requests: read` but no checks or statuses grant, so a read
   naming check runs or status contexts fails on a pull request in
-  the workflow repository and would drop it. One that is open and
-  by a listed bot owes `selection_failed` at the head that read
-  returned; the script
-  leaves out any other, and any it cannot read, with a warning,
-  since nothing vouches for it.
+  the workflow repository and would drop it. Each one read owes
+  `selection_failed` at the head that read returned, whoever
+  authored it and whatever its state, since a dispatch asked for it;
+  the script leaves out any it cannot read, with a warning. Neither
+  command reads `--bot-authors-file` any more; the option stays so
+  the workflow's call still parses.
 - **Reasons.** `scripts/notice_text.py` holds one sentence per
   reason and classifies every skip reason of §5 as notifying or
   silent, and a test fails when a rule added later is neither.
-  Notifying: `moved`, `cap`, `already_assessed`, `draft`,
-  `conflicting`, `already_approved`, `round_cap` and
+  Notifying: `bot_author`, `human_author`, `untrusted_author`,
+  `closed`, `already_reviewed`, `moved`, `cap`, `already_assessed`,
+  `draft`, `conflicting`, `already_approved`, `round_cap` and
   `too_large`, with the notice's own `no_review` and
-  `selection_failed`. Silent: `repository`,
-  `bot_author`, `human_author`, `closed` and `already_reviewed`; the
+  `selection_failed`: a live run tells every pull request it named
+  and refused why, whoever opened it. Silent: `repository`, for an
+  archived repository, one outside the organisation or a pull request
+  without a head repository, where a comment is impossible or
+  misplaced; the
   review feedback rules (`changes_requested`, `copilot_pending`,
   `copilot_feedback`, `reviewer_feedback`, `copilot_unreviewed` and
   `copilot_findings`), which skip a scanned pull request alone and so
@@ -2839,16 +2843,25 @@ notice and posts each one; two jobs at the end of
   to allow more: Code Monkey's revision dispatch with
   `antagonistic_rounds`, or this mode's dispatch with `max_rounds`.
   The numbers in `too_large` come from `MAX_FILES` and
-  `MAX_DIFF_BYTES`.
+  `MAX_DIFF_BYTES`. The `already_reviewed` sentence says a new push
+  gets a new review and does not ask again, since `reassess` does not
+  override that rule.
 - **`post`.** Runs once per matrix entry with a token that can write
   pull requests on that one repository. An unknown reason, a head
   that is not a commit SHA, or a run URL other than
   `https://github.com/<workflow repository>/actions/runs/<run id>`
-  is a usage error. It re-reads the pull request and posts when all
-  five conditions hold: the pull request is open, a listed bot
-  authored it, its head is still the entry's, this App has no
-  submitted review of that head in the full history, and this App
-  has posted no notice for the same head and reason. A comment
+  is a usage error. It re-reads the pull request's state, author and
+  head alone (`pull_reads.pull_author_state`), which still answers
+  once someone deletes the base branch, and posts when all four
+  conditions hold, whoever authored it: the pull request is open,
+  its head is still the entry's, this App has no submitted review
+  of that head in the full history, and this App has posted no
+  notice for the same head and reason. The first and third apply to
+  `no_review` alone, owed for a pull request selection picked: a
+  refusal owes its notice whatever the pull request's state and
+  whatever this App reviewed before, since selection checks the
+  author before the state and the state and round cap before
+  `already_reviewed`. A comment
   counts as such a notice when GitHub types its author `Bot`, its
   login folds to this App's, and its body ends with the marker
   naming that head and reason, so a human who copies the marker
