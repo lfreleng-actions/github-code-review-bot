@@ -44,29 +44,34 @@ SENTENCES: dict[str, tuple[str, bool]] = {
         " run did not review it again.",
         True,
     ),
+    "bot_author": (
+        "Its author is not a bot this mode reviews"
+        " (`config/antagonistic-authors.txt`).",
+        False,
+    ),
+    "human_author": (
+        "A person opened this pull request, and this mode reviews a person's"
+        " pull request only when the dispatch sets `review_human_authors`.",
+        False,
+    ),
+    "untrusted_author": (
+        "Its author is not an OWNER or MEMBER of the organisation, so this mode"
+        " does not review it.",
+        False,
+    ),
+    "closed": ("The pull request is not open.", False),
     "draft": ("The pull request is a draft, and this mode reviews none.", False),
     "conflicting": ("The head conflicts with its base branch.", False),
-    "changes_requested": ("A reviewer has requested changes.", False),
     "already_approved": (
         "A reviewer has already approved this head, and this mode leaves an"
         " approved head alone.",
         False,
     ),
-    "copilot_pending": (
-        "Copilot's review of this head has been requested and has not arrived.",
+    "already_reviewed": (
+        "This bot has already reviewed this head, and it reviews each head"
+        " once; a new push gets a new review.",
         False,
     ),
-    "copilot_feedback": (
-        "Copilot review threads on this pull request are unresolved.",
-        False,
-    ),
-    "reviewer_feedback": (
-        "A maintainer's or this bot's review threads on this pull request are"
-        " unresolved.",
-        False,
-    ),
-    "copilot_unreviewed": ("Copilot has not reviewed this head.", False),
-    "copilot_findings": ("Copilot's latest review of this head is not clean.", False),
     "round_cap": (
         "This pull request has had every antagonistic review its round cap"
         " allows; a maintainer takes it from here. To allow more, dispatch"
@@ -84,18 +89,21 @@ SENTENCES: dict[str, tuple[str, bool]] = {
 OWN_REASONS = frozenset({"no_review", "selection_failed"})
 # The skip reasons that earn a notice when a named run meets them.
 NOTIFYING = frozenset(SENTENCES) - OWN_REASONS
-# The skip reasons that never do: the pull request is not this mode's
-# to review, is closed, or carries this App's review of the head; the
-# rest are the reasons the approve mode alone records.
+# The skip reasons that never do: a repository that is archived,
+# outside the organisation or without a head repository, where a
+# comment is impossible or misplaced; the review feedback rules, which
+# hold back a scan alone and so never meet a named pull request; and
+# the reasons the approve mode alone records.
 SILENT = frozenset(
     {
         "repository",
-        "bot_author",
-        "human_author",
-        "closed",
-        "already_reviewed",
+        "changes_requested",
+        "copilot_pending",
+        "copilot_feedback",
+        "reviewer_feedback",
+        "copilot_unreviewed",
+        "copilot_findings",
         "governing_repository",
-        "untrusted_author",
         "ci_pending",
         "ci_failing",
         "ci_none",
@@ -116,14 +124,15 @@ def notice_body(
         sentence += " " + ASK_AGAIN.format(workflow=workflow)
     return "\n".join(
         [
-            f"🤖 Antagonistic review bot: no review of head `{head[:12]}`.",
+            f"🤖 Antagonistic review bot: this run posted no review of head"
+            f" `{head[:12]}`.",
             "",
             sentence,
             "",
             "---",
             f"Automated notice by `{bot_login}`; see the [run]({run_url}). This"
-            " is not a review: the head stays unreviewed, and the notice counts"
-            " as none of the pull request's antagonistic rounds.",
+            " is not a review, and the notice counts as none of the pull"
+            " request's antagonistic rounds.",
             "",
             f"<!-- antagonistic-notice reason={reason} head={head} run={run_id} -->",
         ]

@@ -100,17 +100,24 @@ class GitHubDouble:
         self.lands_anyway = False
         self.late: list[dict[str, Any]] = []
         self.read: list[int] = []
+        self.base_gone: set[int] = set()
 
     def fail(self, what: str) -> None:
         """Raise the 502 an unreadable resource answers with."""
         if what in self.unreadable:
             raise notice.github.GitHubError("HTTP 502: ::read failed", 502)
 
-    def pull_state(self, repository: str, number: int) -> dict[str, Any]:
-        """Answer ``pull_reads.pull_state``."""
+    def pull_author_state(self, repository: str, number: int) -> dict[str, Any]:
+        """Answer ``pull_reads.pull_author_state``, which reads no base branch."""
         self.read.append(number)
         self.fail(f"state {number}")
         return self.states[number]
+
+    def pull_state(self, repository: str, number: int) -> dict[str, Any]:
+        """Answer ``pull_reads.pull_state``, which fails once the base is gone."""
+        if number in self.base_gone:
+            raise notice.github.GitHubError(f"{repository}#{number}: base gone")
+        return self.pull_author_state(repository, number)
 
     def api_list(self, endpoint: str) -> list[dict[str, Any]]:
         """Answer the review and issue comment listings."""
@@ -146,7 +153,9 @@ class GitHubDouble:
             patch.object(notice.github, "api_write", side_effect=self.api_write),
             patch.object(notice.pull_reads, "pull_state", side_effect=self.pull_state),
             patch.object(
-                notice.pull_reads, "pull_author_state", side_effect=self.pull_state
+                notice.pull_reads,
+                "pull_author_state",
+                side_effect=self.pull_author_state,
             ),
         ):
             yield
@@ -198,17 +207,40 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(text.NOTIFYING | text.SILENT, frozenset(rules.SKIP_REASONS))
         self.assertFalse(text.NOTIFYING & text.SILENT)
 
-    def test_an_open_reviewer_thread_notifies_without_asking_again(self) -> None:
-        """``reviewer_feedback`` is a rule skip: a sentence, no ask-again."""
-        self.assertIn("reviewer_feedback", text.NOTIFYING)
-        self.assertEqual(
-            text.SENTENCES["reviewer_feedback"],
-            (
-                "A maintainer's or this bot's review threads on this pull"
-                " request are unresolved.",
-                False,
-            ),
-        )
+    def test_the_review_feedback_rules_owe_no_notice(self) -> None:
+        """They hold back a scan alone, so no named pull request meets them."""
+        feedback = {
+            "changes_requested",
+            "copilot_pending",
+            "copilot_feedback",
+            "reviewer_feedback",
+            "copilot_unreviewed",
+            "copilot_findings",
+        }
+        self.assertLessEqual(feedback, text.SILENT)
+        self.assertFalse(feedback & set(text.SENTENCES))
+
+    def test_a_refused_named_request_is_told_why(self) -> None:
+        """The author, state and reviewed-head skips notify, with no ask-again."""
+        refusals = {
+            "bot_author",
+            "human_author",
+            "untrusted_author",
+            "closed",
+            "already_reviewed",
+        }
+        self.assertLessEqual(refusals, text.NOTIFYING)
+        self.assertFalse(any(text.SENTENCES[reason][1] for reason in refusals))
+
+    def test_no_notice_claims_the_head_is_unreviewed(self) -> None:
+        """A refusal can meet a reviewed head; the frame says only this run."""
+        for reason in text.SENTENCES:
+            with self.subTest(reason=reason):
+                body = text.notice_body(
+                    reason, HEAD, f"{APP}[bot]", RUN_URL, RUN, WORKFLOW
+                )
+                self.assertNotIn("unreviewed", body)
+                self.assertIn(f"this run posted no review of head `{HEAD[:12]}`", body)
 
     def test_the_round_cap_sentence_says_how_to_allow_more(self) -> None:
         """No fixed number: a cap may be raised, so the notice names both ways."""
@@ -324,7 +356,13 @@ class ListFromSelectionTest(Case):
 
     def test_a_scans_skips_give_nothing(self) -> None:
         """Nobody asked for a scanned pull request."""
-        path = self.selection(skipped=[self.skip(1, "cap"), self.skip(2, "draft")])
+        path = self.selection(
+            skipped=[
+                self.skip(1, "cap"),
+                self.skip(2, "draft"),
+                self.skip(3, "human_author"),
+            ]
+        )
         self.assertEqual(self.matrix(path), [])
 
     def test_a_dry_run_gives_nothing(self) -> None:
@@ -332,8 +370,8 @@ class ListFromSelectionTest(Case):
         path = self.selection(
             self.entry(1),
             dry_run=True,
-            explicit_pull_requests=[f"{REPO}#2"],
-            skipped=[self.skip(2, "cap")],
+            explicit_pull_requests=[f"{REPO}#2", f"{REPO}#3"],
+            skipped=[self.skip(2, "cap"), self.skip(3, "human_author")],
         )
         self.assertEqual(self.matrix(path), [])
 
@@ -447,14 +485,18 @@ class ListFromNamesTest(Case):
             [(1, OTHER, "selection_failed")],
         )
 
-    def test_nothing_vouches_for_the_rest(self) -> None:
-        """A human's, a closed one and an unreadable one are left out."""
+    def test_every_readable_name_is_owed_whoever_opened_it(self) -> None:
+        """A human's, a closed one and another bot's are listed; an unreadable one is not."""
         self.gh.states[1] = live(1, author={"login": "someone", "is_bot": False})
         self.gh.states[2] = live(2, state="CLOSED")
         self.gh.states[3] = live(3, author={"login": "evil[bot]", "is_bot": True})
         self.gh.unreadable.add("state 4")
         code, include = self.names("repo#1 repo#2 org/repo#3 repo#4")
-        self.assertEqual((code, include), (0, []))
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [(item["number"], item["reason"]) for item in include],
+            [(1, "selection_failed"), (2, "selection_failed"), (3, "selection_failed")],
+        )
 
     def test_every_named_pull_request_lands_on_some_page(self) -> None:
         """A page reads only its own names, and the last page holds the rest."""
@@ -533,7 +575,7 @@ class ListFromNamesTest(Case):
 
 
 class PostTest(Case):
-    """``post``: the five conditions, the one write and its recovery."""
+    """``post``: the four conditions, the one write and its recovery."""
 
     def setUp(self) -> None:
         """An open Code Monkey pull request, at HEAD, owed nothing yet."""
@@ -561,7 +603,7 @@ class PostTest(Case):
         return code, out
 
     def test_posts_one_notice_ending_with_the_marker(self) -> None:
-        """All five hold: one comment, recorded on stdout and in the summary."""
+        """All four hold: one comment, recorded on stdout and in the summary."""
         code, out = self.post()
         self.assertEqual(code, 0)
         (write,) = self.gh.writes
@@ -579,10 +621,9 @@ class PostTest(Case):
         self.assertEqual(self.summary.read_text(encoding="utf-8"), out)
 
     def test_each_condition_stops_the_write_on_its_own(self) -> None:
-        """Closed, human, moved, reviewed, already noticed: no write, exit 0."""
+        """Closed, moved, reviewed, already noticed: no write, exit 0."""
         cases: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
             ("closed", {"state": "MERGED"}, {}),
-            ("human", {"author": {"login": "someone", "is_bot": False}}, {}),
             ("moved", {"head_sha": OTHER}, {}),
             ("reviewed", {}, {"reviews": {7: [review()]}}),
             ("noticed", {}, {"comments": [comment(run=RUN - 1)]}),
@@ -595,6 +636,72 @@ class PostTest(Case):
                 code, out = self.post()
                 self.assertEqual((code, self.gh.writes), (0, []))
                 self.assertIn("no notice", out)
+
+    def test_a_named_request_is_told_whoever_opened_it(self) -> None:
+        """A person's pull request skipped as ``human_author`` gets its notice."""
+        self.gh.states[7] = live(author={"login": "someone", "is_bot": False})
+        code, out = self.post("human_author")
+        self.assertEqual((code, len(self.gh.writes)), (0, 1))
+        self.assertIn("reason=human_author", self.gh.writes[0]["body"])
+        self.assertIn("posted", out)
+
+    def test_a_refusal_posts_on_a_closed_pull_request_and_a_reviewed_head(
+        self,
+    ) -> None:
+        """Only ``no_review`` lapses when the pull request closes or is reviewed."""
+        cases: list[tuple[str, dict[int, list[dict[str, Any]]]]] = [
+            ("CLOSED", {}),
+            ("OPEN", {7: [review()]}),
+            ("MERGED", {7: [review()]}),
+        ]
+        for reason in sorted(text.NOTIFYING | {"selection_failed"}):
+            for state, reviews in cases:
+                with self.subTest(reason=reason, state=state, reviewed=bool(reviews)):
+                    self.gh.states[7] = live(state=state)
+                    self.gh.reviews = reviews
+                    self.gh.comments = []
+                    self.gh.writes = []
+                    self.assertEqual(self.post(reason)[0], 0)
+                    self.assertEqual(len(self.gh.writes), 1)
+                    self.assertIn(f"reason={reason}", self.gh.writes[0]["body"])
+
+    def test_the_other_conditions_still_hold_a_refusal(self) -> None:
+        """A moved head or a posted notice stops every reason."""
+        for reason in sorted(text.NOTIFYING | {"selection_failed"}):
+            cases: list[tuple[str, str, list[dict[str, Any]]]] = [
+                ("moved", OTHER, []),
+                ("noticed", HEAD, [comment(reason, run=RUN - 1)]),
+            ]
+            for name, head, comments in cases:
+                with self.subTest(reason=reason, case=name):
+                    self.gh.states[7] = live(head_sha=head, state="CLOSED")
+                    self.gh.comments = comments
+                    self.gh.writes = []
+                    self.assertEqual(self.post(reason)[0], 0)
+                    self.assertEqual(self.gh.writes, [])
+
+    def test_a_deleted_base_branch_does_not_stop_the_notice(self) -> None:
+        """The state read names no base branch, so a closed one gone still posts."""
+        self.gh.states[7] = live(state="CLOSED")
+        self.gh.base_gone.add(7)
+        code, out = self.post("closed")
+        self.assertEqual((code, len(self.gh.writes)), (0, 1))
+        self.assertIn("posted", out)
+
+    def test_a_closed_named_pull_request_is_listed_and_told(self) -> None:
+        """A failed selection lists a closed one, and ``post`` tells it."""
+        self.gh.states[7] = live(
+            state="CLOSED", author={"login": "someone", "is_bot": False}
+        )
+        self.gh.base_gone.add(7)
+        code, out, _ = run(["list", "--org", ORG, "--pull-requests", "repo#7"])
+        self.assertEqual(code, 0)
+        (item,) = listed(out)
+        self.assertEqual(
+            self.post(item["reason"], **{"--head": item["head_sha"]})[0], 0
+        )
+        self.assertEqual(len(self.gh.writes), 1)
+        self.assertIn("reason=selection_failed", self.gh.writes[0]["body"])
 
     def test_a_different_head_or_reason_posts_again(self) -> None:
         """A notice is one per head and reason."""
@@ -649,7 +756,7 @@ class PostTest(Case):
         """An unknown reason, a bad head or a foreign run URL is refused."""
         for option, value in (
             ("--reason", "approved"),
-            ("--reason", "closed"),
+            ("--reason", "repository"),
             ("--head", HEAD[:12]),
             ("--run-url", "https://github.com/other/repo/actions/runs/42"),
             ("--run-url", f"{RUN_URL}/attempts/1"),

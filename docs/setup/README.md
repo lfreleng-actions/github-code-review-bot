@@ -94,14 +94,17 @@ The pre-flight gate refuses a token from either App in the other
 mode, so a key wired to the wrong caller fails the run at the first
 mint.
 
-**Copilot code review is a prerequisite.** The antagonistic mode
-reads a head after Copilot has reviewed that same head, and skips it
+**Copilot code review gates the scan.** A scheduled scan reads a
+head after Copilot has reviewed that same head, and skips it
 as `copilot_unreviewed` until then, and as `copilot_findings` while
 that review is not clean: a yellow assessment, or suppressed findings
-or findings it missed earlier in its body. A repository with Copilot code
-review turned off never gets an antagonistic review. When a dispatch
+or findings it missed earlier in its body. A repository with Copilot
+code review turned off is never scanned into a review. A dispatch
+that names a pull request skips these rules and the other review
+feedback rules, so the bot reviews it whatever Copilot or a reviewer
+has left open. When a dispatch
 selects nothing, read `skipped[]` in the evidence artifact's
-`selection.json` for that reason, and for `already_reviewed`: the
+`selection.json` for the reason, such as `already_reviewed`: the
 mode reviews a head once, and `reassess` cannot override that, so a
 prompt or model change reaches a pull request at its next push.
 
@@ -277,10 +280,13 @@ gh workflow run code-review-cron.yaml \
 
 Accepted spellings: `repo/pull/N`, `owner/repo/pull/N`, `repo#N`,
 `owner/repo#N` and full URLs, separated by commas and/or spaces.
-Named pull requests bypass the exclusion list and the scan, nothing
-else.
-Every other rule still applies: a draft, a red build, a pending
-Copilot review, a standing approval or, in the approve mode, a
+Named pull requests bypass the exclusion list and the scan and, in
+the antagonistic mode, the review feedback rules: a request for
+changes, a pending or unclean Copilot review, and open review
+threads.
+Every other rule still applies: a draft, a red build in the approve
+mode, a standing approval or, in the approve mode, open review
+feedback or a
 repository on `config/governing-repos.txt` still skips the pull
 request, and the report says so. Add `-f reassess=true` to review a head the
 ledger already records.

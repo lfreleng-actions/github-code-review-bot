@@ -43,13 +43,8 @@ import review_recovery as recovery
 from notice_text import MARKER_RE, NOTIFYING, SENTENCES, notice_body
 from pull_reads import SelectionError
 from select_pulls import MATRIX_LIMIT
-from selection_inputs import (
-    BOT_LOGIN_RE,
-    bot_identity,
-    load_bot_authors,
-    parse_pull_requests,
-)
-from selection_rules import author_skip, reviewed_by
+from selection_inputs import BOT_LOGIN_RE, bot_identity, parse_pull_requests
+from selection_rules import reviewed_by
 
 MODE = "antagonistic"
 SOURCE = "review_notice"
@@ -176,17 +171,16 @@ def from_selection(
     return found, page_count(len(candidates))
 
 
-def from_names(
-    text: str, org: str, authors: list[str], page: int
-) -> tuple[list[dict[str, Any]], int]:
+def from_names(text: str, org: str, page: int) -> tuple[list[dict[str, Any]], int]:
     """The notices a failed selection owes the names on ``page``, and the page count.
 
     The names are sorted and paged before any read, so a page holds
     the same ones each time it is listed. Each on the page is read
-    once, for its state, author and head alone: the listing job's
-    token holds no check or status grant. Only an open pull request by
-    a listed bot is owed ``selection_failed``, at the head just read;
-    nothing vouches for any other, so it is left out with a warning.
+    once, for its head: the listing job's token holds no check or
+    status grant. Every name read is owed ``selection_failed`` at the
+    head just read, whoever opened it and whatever its state, since a
+    dispatch asked for it; one that cannot be read is left out with a
+    warning.
     """
     names = sorted(parse_pull_requests(text, org))
     found: list[dict[str, Any]] = []
@@ -196,11 +190,6 @@ def from_names(
             state = pull_reads.pull_author_state(f"{org}/{name}", number)
         except github.GitHubError as exc:
             warn(f"{ref} left out; it could not be read: {github.safe_message(exc)}")
-            continue
-        if state["state"] != "OPEN" or author_skip(
-            state["author"], mode=MODE, bot_authors=authors
-        ):
-            warn(f"{ref} left out; it is not an open pull request by a listed bot")
             continue
         found.append(
             entry(
@@ -258,17 +247,25 @@ def own_notice(
     return None
 
 
-def why_not(args: argparse.Namespace, bot_login: str, authors: list[str]) -> str | None:
-    """The first condition the live pull request fails, or None to post."""
+def why_not(args: argparse.Namespace, bot_login: str) -> str | None:
+    """The first condition the live pull request fails, or None to post.
+
+    A refused request owes its notice whoever opened the pull request,
+    whatever its state and whatever this App reviewed before. Only
+    ``no_review``, owed for a pull request selection picked, lapses
+    when it closes or this App's review of the head lands. The state
+    read leaves out the base branch, which may be gone by now.
+    """
     repository, number, head = args.repository, args.number, args.head
-    state = pull_reads.pull_state(repository, number)
-    if state["state"] != "OPEN":
+    state = pull_reads.pull_author_state(repository, number)
+    selected = args.reason == "no_review"
+    if selected and state["state"] != "OPEN":
         return f"the pull request is {str(state['state']).lower()}"
-    if author_skip(state["author"], mode=MODE, bot_authors=authors) is not None:
-        return "its author is not a listed bot"
     if state["head_sha"] != head:
         return f"its head moved from {head[:12]} to {str(state['head_sha'])[:12]}"
-    if reviewed_by(pull_changes.pull_reviews(repository, number), bot_login, head):
+    if selected and reviewed_by(
+        pull_changes.pull_reviews(repository, number), bot_login, head
+    ):
         return f"this App has reviewed head {head[:12]}"
     if own_notice(repository, number, bot_login, head, args.reason) is not None:
         return f"a {args.reason} notice for head {head[:12]} is already posted"
@@ -288,12 +285,9 @@ def post(endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 def run_post(args: argparse.Namespace) -> str:
     """Post the notice, or say why not; return the line that records it."""
-    authors = load_bot_authors(args.bot_authors_file)
-    if not authors:
-        raise SelectionError("a review notice needs a bot author list")
     bot_login = f"{args.bot_slug}[bot]"
     ref = f"{args.repository}#{args.number}"
-    reason = why_not(args, bot_login, authors)
+    reason = why_not(args, bot_login)
     if reason is not None:
         return f"{SOURCE}: no notice on {ref}: {reason}"
     payload = {
@@ -319,16 +313,13 @@ def run_post(args: argparse.Namespace) -> str:
 
 def run_list(args: argparse.Namespace) -> None:
     """Print the ``count=``, ``pages=`` and ``matrix=`` lines of one page owed."""
-    authors = load_bot_authors(args.bot_authors_file)
-    if not authors:
-        raise SelectionError("a review notice needs a bot author list")
     if args.selection is not None:
         selection = files.load_json(
             args.selection, evidence.MAX_EVIDENCE_BYTES, "selection"
         )
         found, pages = from_selection(selection, args.org, args.page)
     else:
-        found, pages = from_names(args.pull_requests, args.org, authors, args.page)
+        found, pages = from_names(args.pull_requests, args.org, args.page)
     owed = unique(found)
     print(f"count={len(owed)}")
     print(f"pages={pages}")
@@ -340,13 +331,18 @@ def run_list(args: argparse.Namespace) -> None:
     )
 
 
+# A notice no longer depends on the author, so the bot author list goes
+# unread; the option stays so the workflow's existing call still parses.
+UNUSED_AUTHORS = "accepted and ignored: a notice is owed whoever the author"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Describe the list and post commands."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="the pull requests owed a notice")
     listing.add_argument("--org", required=True)
-    listing.add_argument("--bot-authors-file", type=Path, required=True)
+    listing.add_argument("--bot-authors-file", type=Path, help=UNUSED_AUTHORS)
     source = listing.add_mutually_exclusive_group(required=True)
     source.add_argument("--selection", type=Path)
     source.add_argument("--pull-requests")
@@ -357,7 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     posting.add_argument("--head", required=True)
     posting.add_argument("--reason", required=True)
     posting.add_argument("--bot-slug", required=True)
-    posting.add_argument("--bot-authors-file", type=Path, required=True)
+    posting.add_argument("--bot-authors-file", type=Path, help=UNUSED_AUTHORS)
     posting.add_argument("--run-id", type=int, required=True)
     posting.add_argument("--run-url", required=True)
     posting.add_argument("--workflow-repository", required=True)

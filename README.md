@@ -100,7 +100,9 @@ pypi-version-check-action#157 lfreleng-actions/pypi-version-check-action#158
 
 `code-review-antagonistic.yaml` runs on dispatch, defaulting to
 GPT-6 Astra and a dry run; Code Monkey dispatches it for its own
-pull requests once their Copilot review is clean. It also scans
+pull requests once their Copilot review is clean. A dispatch naming
+pull requests reviews them whatever review feedback is still open on
+them. It also scans
 live every fourth hour at minute 41, for a bot pull request that
 turned clean outside a Code Monkey run, with the same selection rules
 and caps, once the `ANTAGONISTIC_SCAN_ENABLED` repository variable is

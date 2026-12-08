@@ -18,8 +18,8 @@ every other bot. CI state gates the approve mode alone, since only an
 approval relies on it; a listed commit status waiting longer than
 ``--stale-status-minutes`` is stale and does not hold CI at pending.
 
-Named pull requests bypass the exclusion list and the search alone;
-every other rule, the governing repository rule too, applies to them.
+Named pull requests bypass the exclusion list, the search and, in the
+antagonistic mode, the feedback rules; every other rule applies to them.
 When both pull requests and repositories are named, the pull requests
 win and the repository scope is recorded but not searched.
 
@@ -341,6 +341,7 @@ def build_selection(args: argparse.Namespace) -> dict[str, Any]:
         bot_login=reads.bot_login(args.bot_slug),
         history=history if mode == "antagonistic" else None,
         max_rounds=parse_max_rounds(args.max_rounds, mode, targets),
+        named=bool(targets),
     )
     skips = Skips()
     if targets:
