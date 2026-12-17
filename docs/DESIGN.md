@@ -5,12 +5,10 @@ SPDX-FileCopyrightText: 2026 The Linux Foundation
 
 # Design: Scheduled AI Review of Pull Requests
 
-Status: **implemented, in dry-run rollout** (§15). The workflow,
-scripts and offline tests exist. The schedule runs with
-`dry_run: true` until the rollout steps clear live operation, at
-which point one pull request flips the expression in
-`code-review-cron.yaml`. The antagonistic mode (§19) shares the
-pipeline and has its own caller, App and rollout (§19.8).
+Status: **implemented and live** (§15). The workflow, scripts and
+offline tests exist. The schedule runs live with `dry_run: false`.
+The antagonistic mode (§19) shares the pipeline and has its own
+caller, App and rollout (§19.8).
 
 This document reuses the architecture, vocabulary and lessons of
 [`github-issues-triage`](https://github.com/lfreleng-actions/github-issues-triage)
@@ -1106,7 +1104,7 @@ canonical `owner/repo#N` form, never the raw inputs.
 ### 9.2 Scheduled caller (`code-review-cron.yaml`)
 
 Two cron entries, both UTC: `0 */3 * * 1-5` and `0 8,20 * * 0,6`.
-The `workflow_dispatch` form offers `dry_run` (default `true`), a
+The `workflow_dispatch` form offers `dry_run` (default `false`), a
 model choice, `reasoning_effort` and `max_ai_credits` (both empty by
 default), `approve_tiers`, `pull_requests`, `repositories`,
 `max_pull_requests`, `stale_status_minutes`, `max_concurrent_agents`
@@ -1125,10 +1123,9 @@ and `secrets.COPILOT_CLI_TOKEN` to the reusable workflow. The
 antagonistic App's names never appear in it.
 
 Scheduled runs take `dry_run` from the expression
-`github.event_name != 'workflow_dispatch' || inputs.dry_run`: dry
-until the rollout flips it, while a manual dispatch takes the
-operator's choice. Disabling the workflow in the Actions UI is the
-kill switch.
+`github.event_name == 'workflow_dispatch' && inputs.dry_run`, so a
+scheduled run is live while a manual dispatch takes the operator's
+choice. Disabling the workflow in the Actions UI is the kill switch.
 
 ### 9.3 Testing caller (`testing.yaml`)
 
@@ -1179,8 +1176,7 @@ applies, and the read token scopes to their repositories.
 
 | Path                             | `dry_run`         | App | Agent             | Writes                                   |
 | -------------------------------- | ----------------- | --- | ----------------- | ---------------------------------------- |
-| Schedule, before the flip        | `true`            | yes | yes               | none; `would-approve` recorded           |
-| Schedule, after the flip         | `false`           | yes | yes               | one approval per approvable pull request |
+| Schedule                         | `false`           | yes | yes               | one approval per approvable pull request |
 | Cron dispatch                    | operator's choice | yes | yes               | as above                                 |
 | Antagonistic dispatch, dry       | `true`            | yes | yes               | none; `would-comment` recorded           |
 | Antagonistic dispatch, live      | `false`           | yes | yes               | one comment review per commentable head  |
@@ -1551,18 +1547,16 @@ at threshold 100.
    approved and why; the session artifacts show what the agent
    read. Repeat until the tiers land where a reviewer would put
    them.
-3. **Scheduled dry-run.** The schedule runs as committed, with
-   `dry_run: true` and the App credentials, so the ledger fills and
-   `would-approve` rows accumulate. Read the reports for false
-   positives; a `would-approve` on a change a human would have
-   questioned is a prompt or veto gap to close before the flip.
-4. **The flip.** One pull request changes the `dry_run` expression
-   in `code-review-cron.yaml` so scheduled runs pass `false`. The
-   first live run approves what the dry runs reported, because
-   live runs ignore dry-run ledger entries (§6). `approve_tiers`
-   stays at `trivial,low-risk` from the start, the maintainer's
-   choice; narrowing to `trivial` or `none` is a dispatch input away
-   if the first live reports warrant it.
+3. **Scheduled dry-run (complete).** The schedule ran with
+   `dry_run: true` and the App credentials, so the ledger filled and
+   `would-approve` rows accumulated. Operators reviewed reports for
+   false positives before live operation.
+4. **Live schedule.** The `dry_run` expression in
+   `code-review-cron.yaml` now passes `false` on a schedule. The first
+   live run approves what the dry runs reported, because live runs
+   ignore dry-run ledger entries (§6). `approve_tiers` stays at
+   `trivial,low-risk`; a dispatch can narrow it to `trivial` or
+   `none` if the first live reports warrant it.
 5. **Ruleset effect.** The organisation's branch ruleset counts an
    App approval towards required reviews. A trivial pull request
    with a bot approval is mergeable by its author; that is the

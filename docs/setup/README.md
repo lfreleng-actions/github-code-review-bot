@@ -250,23 +250,16 @@ the run page answers "what happened" without a download.
 
 ## Going live
 
-The schedule ships with `dry_run: true`. Let it run for long enough
-that the reports show `would-approve` rows across a run of days, and
-read each one: a `would-approve` on a change a human would have
-questioned is a prompt or veto gap to close first.
-
-To flip, open a pull request that changes the `dry_run` expression
-in `.github/workflows/code-review-cron.yaml` so scheduled runs pass
-`false`; the comment above it marks the line. The first live run
-approves what the dry runs reported, because live runs ignore
-dry-run ledger entries. `approve_tiers` defaults to
+The schedule runs live. The first live run approves what the dry runs
+reported, because live runs ignore dry-run ledger entries.
+`approve_tiers` defaults to
 `trivial,low-risk`; a dispatch can narrow it to `trivial` or `none`
 without a code change.
 
 The organisation's branch ruleset counts an App approval towards the
-required review. After the flip, a trivial pull request with a bot
-approval is mergeable by its author. The approval body says in its
-first line and its last that no human reviewed it.
+required review. A trivial pull request with a bot approval is
+mergeable by its author. The approval body says in its first line and
+its last that no human reviewed it.
 
 Disabling the scheduled workflow in the Actions UI is the kill
 switch.
