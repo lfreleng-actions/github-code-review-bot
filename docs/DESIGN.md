@@ -1283,7 +1283,7 @@ whose reason names a missing session.
 
 The default model is `claude-opus-5.5`. The dispatch form offers
 Claude Opus 5.5, Claude Fable 5.2, Claude Sonnet 5.5 and GPT-6
-Astra (§9.2). The antagonistic caller defaults to GPT-6 Astra
+Astra (§9.2). The antagonistic caller defaults to Claude Opus 5.5 too
 (§19.7). No caller sets a reasoning effort or an AI credit cap by
 default (§7.2). The selection records the model, the reasoning
 effort and the credit cap; the review body names the model, the
@@ -2478,9 +2478,11 @@ missed.
 
 `code-review-antagonistic.yaml` runs on `workflow_dispatch` and on
 a `schedule` every four hours. Its form offers `dry_run` (default
-`false`), a model choice defaulting to GPT-6 Astra, so the second
-read comes from a different model family from the Claude default
-that writes Code Monkey's changes, `reasoning_effort` and
+`false`), a model choice that defaults to Claude Opus 5.5, keeping
+the second read in a different model family from the author because
+Code Monkey authors through Copilot Fusion, whose `standard` tier sends
+almost every session to OpenAI models; GPT-6 Astra remains on the form,
+`reasoning_effort` and
 `max_ai_credits` (both empty by default, §7.2), `pull_requests`,
 `repositories`, `max_pull_requests` (default 10),
 `max_concurrent_agents` (default 5), `reassess`,
@@ -2541,7 +2543,7 @@ the round cap and `already_reviewed` still bound it:
 ```bash
 gh workflow run code-review-antagonistic.yaml \
   --repo lfreleng-actions/github-code-review-bot \
-  -f dry_run=false -f model='GPT-6 Astra' \
+  -f dry_run=false -f model='Claude Opus 5.5' \
   -f pull_requests='repo#12 other-repo#34'
 ```
 

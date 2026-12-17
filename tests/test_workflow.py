@@ -1779,8 +1779,8 @@ class AntagonisticCallerContracts(WorkflowCase):
 
     WORKFLOW = ANTAGONISTIC
 
-    def test_dispatch_and_schedule_with_gpt_by_default(self) -> None:
-        """The form defaults to a live run on GPT-6 Astra, hand-back on."""
+    def test_dispatch_and_schedule_with_opus_by_default(self) -> None:
+        """The form defaults to a live run on Claude Opus 5.5, hand-back on."""
         self.assertEqual(set(self.triggers), {"workflow_dispatch", "schedule"})
         inputs = self.triggers["workflow_dispatch"]["inputs"]
         self.assertEqual(
@@ -1802,7 +1802,11 @@ class AntagonisticCallerContracts(WorkflowCase):
         )
         self.assertIs(inputs["dry_run"]["default"], False)
         self.assertIs(inputs["handback"]["default"], True)
-        self.assertEqual(inputs["model"]["default"], "GPT-6 Astra")
+        self.assertEqual(inputs["model"]["default"], "Claude Opus 5.5")
+        self.assertEqual(
+            inputs["model"]["options"],
+            ["Claude Opus 5.5", "Claude Fable 5.2", "Claude Sonnet 5.5", "GPT-6 Astra"],
+        )
         self.assertNotIn("approve_tiers", inputs)
 
     def test_model_display_names_map_to_identifiers(self) -> None:
@@ -1811,10 +1815,10 @@ class AntagonisticCallerContracts(WorkflowCase):
         run = self.step("options", "Map display name to identifier")["run"]
         for name in options:
             self.assertIn(f"'{name}') id='", run)
-        self.assertIn("'GPT-6 Astra') id='gpt-6-astra' ;;", run)
+        self.assertIn("'Claude Opus 5.5') id='claude-opus-5.5' ;;", run)
         self.assertEqual(
             self.step("options", "Map display name to identifier")["env"]["MODEL"],
-            "${{ inputs.model || 'GPT-6 Astra' }}",
+            "${{ inputs.model || 'Claude Opus 5.5' }}",
         )
 
     def test_schedule_scans_four_hourly_off_code_monkeys_minute(self) -> None:

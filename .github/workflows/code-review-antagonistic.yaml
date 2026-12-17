@@ -44,11 +44,11 @@ on:
         description: 'Model'
         type: choice
         options:
-          - 'GPT-6 Astra'
           - 'Claude Opus 5.5'
           - 'Claude Fable 5.2'
           - 'Claude Sonnet 5.5'
-        default: 'GPT-6 Astra'
+          - 'GPT-6 Astra'
+        default: 'Claude Opus 5.5'
       reasoning_effort:
         description: >-
           Reasoning effort per session (none, minimal, low, medium,
@@ -156,13 +156,13 @@ jobs:
       - name: 'Map display name to identifier'
         id: map
         env:
-          MODEL: "${{ inputs.model || 'GPT-6 Astra' }}"
+          MODEL: "${{ inputs.model || 'Claude Opus 5.5' }}"
         run: |
           case "$MODEL" in
-            'GPT-6 Astra') id='gpt-6-astra' ;;
             'Claude Opus 5.5') id='claude-opus-5.5' ;;
             'Claude Fable 5.2') id='claude-fable-5.2' ;;
             'Claude Sonnet 5.5') id='claude-sonnet-5.5' ;;
+            'GPT-6 Astra') id='gpt-6-astra' ;;
             *) echo "::error::Unknown model $MODEL"; exit 1 ;;
           esac
           echo "id=$id" >> "$GITHUB_OUTPUT"
