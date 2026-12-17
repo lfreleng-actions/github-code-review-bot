@@ -12,7 +12,7 @@
 # Trusted jobs hold the App key and run in block mode with the
 # organisation allow-list; the review job holds the model credential
 # alone and never sees the App key (docs/DESIGN.md section 4).
-name: 'Code Review Bot ⏰'
+name: 'Code Review Bot (Scheduled) ⏰'
 
 # yamllint disable-line rule:truthy
 on:
