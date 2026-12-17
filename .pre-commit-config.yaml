@@ -4,10 +4,14 @@
 
 ci:
   autofix_prs: false
-  # pre-commit.ci sandbox prevents network calls; disable gha-workflow-linter.
-  # aislop also runs engines that can call the network at scan time
-  # (dependency audits), so it cannot run in the sandbox either.
-  skip: [gha-workflow-linter, aislop]
+  # pre-commit.ci's sandbox has no network and a 3 minute limit on the
+  # whole run. gha-workflow-linter and aislop need the network, since
+  # aislop runs engines that can call it at scan time (dependency
+  # audits). review-tests is the largest hook and duplicates
+  # testing.yaml's regression job, so it is skipped to stay under the
+  # limit; the same holds for actionlint-shellcheck and testing.yaml's
+  # actionlint job.
+  skip: [gha-workflow-linter, aislop, actionlint-shellcheck, review-tests]
   autofix_commit_msg: |
     Chore: Pre-commit autofixes
 

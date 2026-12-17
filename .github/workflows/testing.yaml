@@ -220,6 +220,93 @@ jobs:
           "$UV" run --locked --python "$PYTHON" \
             python -B -m unittest discover -s tests -v
 
+  # pre-commit.ci skips the actionlint-shellcheck hook because it runs
+  # past that service's 180-second limit. This job runs the same hook,
+  # at the rev and arguments .pre-commit-config.yaml pins, so the
+  # workflow files keep their actionlint and ShellCheck coverage.
+  actionlint:
+    name: 'actionlint with ShellCheck'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 15
+    permissions:
+      contents: read  # Lint checked-out workflows without write credentials
+    steps:
+      - name: 'Harden runner'
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab  # v2.24.0
+        with:
+          egress-policy: 'audit'
+      - name: 'Checkout repository'
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 'Install uv'
+        id: setup-uv
+        # yamllint disable-line rule:line-length
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          working-directory: "${{ runner.temp }}"
+          tool-bin-dir: "${{ runner.temp }}/uv-tool-bin"
+          # The post-step cache prune would hit the invalid preference.
+          enable-cache: false
+        env:
+          UV_NO_CONFIG: '1'
+          UV_NO_PROJECT: '1'
+          # setup-uv's only uv call here is "uv python find", whose
+          # result it executes; an invalid preference makes uv refuse
+          # its arguments before any lookup.
+          UV_PYTHON_PREFERENCE: 'lookup-disabled'
+          # Inherited, it makes setup-uv probe uv, which the line above
+          # fails.
+          UV_PYTHON_ARCH: ''
+          # setup-uv puts this directory on PATH ahead of its own uv and
+          # then runs a bare uv, so an inherited value could name a
+          # directory holding another uv; pin it to the one the
+          # "Install Python" step installs into.
+          UV_PYTHON_INSTALL_DIR: "${{ runner.temp }}/uv-python"
+
+      # The one interpreter every later uv call names by absolute path.
+      # uv installs it with an emptied environment, so no variable the
+      # job carries can steer the install or the lookup, and the result
+      # must sit in the directory it was installed to. It runs outside
+      # the checkout: uv python find starts a .venv/bin/python in its
+      # working directory to query it, even under env -i.
+      - name: 'Install Python'
+        id: python
+        shell: bash
+        working-directory: "${{ runner.temp }}"
+        env:
+          UV: "${{ steps.setup-uv.outputs.uv-path }}"
+          INSTALL_DIR: "${{ runner.temp }}/uv-python"
+        run: |
+          clean=(UV_NO_CONFIG=1 UV_NO_PROJECT=1
+            "UV_PYTHON_INSTALL_DIR=$INSTALL_DIR"
+            "UV_CACHE_DIR=$RUNNER_TEMP/uv-cache")
+          for name in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy \
+              https_proxy all_proxy no_proxy SSL_CERT_FILE SSL_CERT_DIR \
+              UV_NATIVE_TLS; do
+            if value="$(printenv "$name")"; then clean+=("$name=$value"); fi
+          done
+          env -i "${clean[@]}" "$UV" python install --quiet --no-bin 3.13
+          py="$(env -i "${clean[@]}" "$UV" python find --managed-python 3.13)"
+          case "$py" in
+            "$INSTALL_DIR"/*) ;;
+            *) echo "::error::uv found Python outside its install directory"
+               exit 1 ;;
+          esac
+          echo "path=$py" >> "$GITHUB_OUTPUT"
+
+      - name: 'Install prek'
+        env:
+          UV: "${{ steps.setup-uv.outputs.uv-path }}"
+          PYTHON: "${{ steps.python.outputs.path }}"
+        run: |
+          "$UV" tool install --python "$PYTHON" 'prek==0.4.10'
+      - name: 'Run actionlint with ShellCheck'
+        run: |
+          "$RUNNER_TEMP/uv-tool-bin/prek" run actionlint-shellcheck --all-files
+
   # The select job's uv steps must not run a Python interpreter that
   # the workspace or the job's environment chose (docs/DESIGN.md
   # section 4.4). This plants interpreters that record any run where
