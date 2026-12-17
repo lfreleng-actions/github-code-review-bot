@@ -5,15 +5,14 @@
 # Scheduled and on-demand entry point for the reusable workflow.
 #
 # Every three hours on weekdays and twice a day at weekends, scanning
-# the whole organisation this repository belongs to. The schedule
-# stays in dry-run until the rollout in docs/DESIGN.md clears live
-# operation; flip the `dry_run` expression below at that point.
+# the whole organisation this repository belongs to. The schedule runs
+# live; a manual dispatch takes the operator's `dry_run` choice.
 # Disabling this workflow in the Actions UI is the kill switch.
 #
 # Trusted jobs hold the App key and run in block mode with the
 # organisation allow-list; the review job holds the model credential
 # alone and never sees the App key (docs/DESIGN.md section 4).
-name: 'Code Review Bot ⏰'
+name: 'Code Review Bot (Scheduled) ⏰'
 
 # yamllint disable-line rule:truthy
 on:
@@ -27,7 +26,7 @@ on:
       dry_run:
         description: 'Run the agent and the checks; approve nothing'
         type: boolean
-        default: true
+        default: false
       model:
         description: 'Model'
         type: choice
@@ -154,10 +153,10 @@ jobs:
       # This caller approves human pull requests; the antagonistic
       # mode has its own caller and its own App.
       mode: 'approve'
-      # Scheduled runs stay dry-run until the rollout clears them; a
-      # manual dispatch takes the operator's choice.
+      # Scheduled runs are live; a manual dispatch takes the
+      # operator's choice.
       dry_run: >-
-        ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run }}
+        ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       model: "${{ needs.options.outputs.model }}"
       reasoning_effort: "${{ inputs.reasoning_effort || '' }}"
       max_ai_credits: "${{ inputs.max_ai_credits || '' }}"

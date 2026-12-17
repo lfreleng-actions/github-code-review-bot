@@ -27,7 +27,7 @@
 # checks refuse a token minted by any App other than the one
 # config/antagonistic-bot.json names. Disabling this workflow in the
 # Actions UI is the kill switch.
-name: 'Code Review Bot (antagonistic) 😈'
+name: 'Code Review Bot (On Demand) 😈'
 
 # yamllint disable-line rule:truthy
 on:
@@ -39,7 +39,7 @@ on:
       dry_run:
         description: 'Run the agent and the checks; comment nothing'
         type: boolean
-        default: true
+        default: false
       model:
         description: 'Model'
         type: choice

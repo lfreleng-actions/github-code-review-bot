@@ -89,8 +89,7 @@ App. See [`docs/DESIGN.md` §19](docs/DESIGN.md).
 ## Schedule and dispatch
 
 `code-review-cron.yaml` runs every three hours on weekdays and twice
-a day at weekends, and stays in dry-run until the rollout in the
-design document clears it. A manual dispatch chooses the model, an
+a day at weekends, and runs live. A manual dispatch chooses the model, an
 optional reasoning effort and AI credit cap for each session, the
 approvable tiers, a cap, and either repositories to scan or specific
 pull requests to review:
@@ -101,7 +100,7 @@ pypi-version-check-action#157 lfreleng-actions/pypi-version-check-action#158
 ```
 
 `code-review-antagonistic.yaml` runs on dispatch, defaulting to
-GPT-6 Astra and a dry run; Code Monkey dispatches it for its own
+GPT-6 Astra and a live run; Code Monkey dispatches it for its own
 pull requests once their Copilot review is clean. A dispatch naming
 pull requests reviews them whatever review feedback is still open on
 them. It also scans
