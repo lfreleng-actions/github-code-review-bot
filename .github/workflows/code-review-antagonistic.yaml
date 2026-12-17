@@ -39,7 +39,7 @@ on:
       dry_run:
         description: 'Run the agent and the checks; comment nothing'
         type: boolean
-        default: true
+        default: false
       model:
         description: 'Model'
         type: choice

@@ -1737,7 +1737,7 @@ class AntagonisticCallerContracts(WorkflowCase):
     WORKFLOW = ANTAGONISTIC
 
     def test_dispatch_and_schedule_with_gpt_by_default(self) -> None:
-        """The form defaults to a dry run on GPT-6 Astra, hand-back on."""
+        """The form defaults to a live run on GPT-6 Astra, hand-back on."""
         self.assertEqual(set(self.triggers), {"workflow_dispatch", "schedule"})
         inputs = self.triggers["workflow_dispatch"]["inputs"]
         self.assertEqual(
@@ -1757,7 +1757,7 @@ class AntagonisticCallerContracts(WorkflowCase):
                 "max_rounds",
             },
         )
-        self.assertTrue(inputs["dry_run"]["default"])
+        self.assertIs(inputs["dry_run"]["default"], False)
         self.assertIs(inputs["handback"]["default"], True)
         self.assertEqual(inputs["model"]["default"], "GPT-6 Astra")
         self.assertNotIn("approve_tiers", inputs)

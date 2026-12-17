@@ -2477,7 +2477,7 @@ missed.
 
 `code-review-antagonistic.yaml` runs on `workflow_dispatch` and on
 a `schedule` every four hours. Its form offers `dry_run` (default
-`true`), a model choice defaulting to GPT-6 Astra, so the second
+`false`), a model choice defaulting to GPT-6 Astra, so the second
 read comes from a different model family from the Claude default
 that writes Code Monkey's changes, `reasoning_effort` and
 `max_ai_credits` (both empty by default, §7.2), `pull_requests`,

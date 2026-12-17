@@ -101,7 +101,7 @@ pypi-version-check-action#157 lfreleng-actions/pypi-version-check-action#158
 ```
 
 `code-review-antagonistic.yaml` runs on dispatch, defaulting to
-GPT-6 Astra and a dry run; Code Monkey dispatches it for its own
+GPT-6 Astra and a live run; Code Monkey dispatches it for its own
 pull requests once their Copilot review is clean. A dispatch naming
 pull requests reviews them whatever review feedback is still open on
 them. It also scans
