@@ -1138,6 +1138,10 @@ assets, block-mode egress and a cap of three; their namespaces
 also prove invocations never collide. A `regression` job runs the
 offline suite with `uv run --locked`, and a `docs` job builds the
 site with `mkdocs build --strict` without any Pages permission.
+An `actionlint` job runs the `actionlint-shellcheck` hook over every
+file at the pinned rev. Because pre-commit.ci stops a run at 180
+seconds, `.pre-commit-config.yaml` skips that hook and `review-tests`
+there; the `actionlint` and `regression` jobs keep their coverage.
 A `uv-isolation` job plants a `.venv` and a `.python-version` in the
 workspace root and the assets checkout, each naming an interpreter
 that records it ran, plus a root `uv.toml` demanding uv 0.0.1. It
@@ -1529,10 +1533,13 @@ pins the workflow facts the scripts rely on: which job holds which
 credential, which step gates the write token, the artifact
 names, and that the comment path holds no approval event. The
 helpers split from `select_pulls`, `pull_reads`, `review_policy` and
-the appliers take their coverage through their parents. Linting runs through `prek`
-hooks including gitleaks, gitlint, ruff, mypy, basedpyright,
-actionlint, reuse, markdownlint, write-good, codespell and `aislop`
-at threshold 100.
+the appliers take their coverage through their parents. Linting runs
+through `prek` hooks including gitleaks, gitlint, ruff, mypy,
+basedpyright, actionlint, reuse, markdownlint, write-good, codespell
+and `aislop` at threshold 100. pre-commit.ci skips
+`actionlint-shellcheck` and `review-tests`, which `testing.yaml` runs
+instead, as well as the network-dependent `gha-workflow-linter` and
+`aislop`.
 
 ## 15. Rollout
 
