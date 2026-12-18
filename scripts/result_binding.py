@@ -23,6 +23,7 @@ from typing import Any, cast
 
 import bot_github as github
 from bot_evidence import MAX_EVIDENCE_BYTES, read_regular
+from review_files import SESSION_FAILURES
 
 SCHEMA = 1
 MAX_RESULT_BYTES = 1024 * 1024
@@ -60,6 +61,11 @@ def check_result(raw: Any, verdicts: tuple[str, ...]) -> dict[str, Any]:
     # the report rather than failing the ledger write later.
     if not isinstance(result.get("dry_run"), bool):
         raise ValueError("result dry_run is not a boolean")
+    session_failure = result.get("session_failure")
+    if session_failure is not None and (
+        not isinstance(session_failure, str) or session_failure not in SESSION_FAILURES
+    ):
+        raise ValueError("result session_failure is unknown")
     return result
 
 

@@ -13,14 +13,21 @@ from __future__ import annotations
 import re
 
 from pull_reads import MAX_DIFF_BYTES, MAX_FILES
+from review_files import SESSION_FAILURES
+from session_usage import usage_model
 
 ASK_AGAIN = (
     "To ask again, dispatch `code-review-antagonistic.yaml` in `{workflow}`"
     " naming this pull request, with `reassess` on."
 )
+ASK_AGAIN_MODEL = (
+    "To ask again, dispatch `code-review-antagonistic.yaml` in `{workflow}`"
+    " naming this pull request, with `reassess` on and another `model`,"
+    " or change the default."
+)
 # Each reason a notice gives: its sentence, and whether the ask-again
-# sentence follows it. ``no_review`` and ``selection_failed`` are the
-# notice's own; every other key is a skip reason of selection_rules.
+# sentence follows it. The notice's own reasons include selected-head
+# outcomes; every other key is a skip reason of selection_rules.
 SENTENCES: dict[str, tuple[str, bool]] = {
     "no_review": (
         "The run selected this head and ended without posting a review: a"
@@ -31,6 +38,15 @@ SENTENCES: dict[str, tuple[str, bool]] = {
     ),
     "selection_failed": (
         "The run failed while selecting pull requests, before any session started.",
+        True,
+    ),
+    "model_unavailable": (
+        "The review session could not start because model `{model}` is not"
+        " available to the review bot's Copilot account.",
+        True,
+    ),
+    "session_failed": (
+        "The review session failed before it produced a review.",
         True,
     ),
     "moved": ("The pull request changed while the bot was reading it.", True),
@@ -86,7 +102,11 @@ SENTENCES: dict[str, tuple[str, bool]] = {
         False,
     ),
 }
-OWN_REASONS = frozenset({"no_review", "selection_failed"})
+SESSION_FAILURE_NOTICE_REASONS = SESSION_FAILURES - {"session_missing"}
+OWN_REASONS = (
+    frozenset({"no_review", "selection_failed"}) | SESSION_FAILURE_NOTICE_REASONS
+)
+SELECTED_HEAD_REASONS = frozenset({"no_review"}) | SESSION_FAILURE_NOTICE_REASONS
 # The skip reasons that earn a notice when a named run meets them.
 NOTIFYING = frozenset(SENTENCES) - OWN_REASONS
 # The skip reasons that never do: a repository that is archived,
@@ -111,17 +131,30 @@ SILENT = frozenset(
 )
 MARKER_RE = re.compile(
     r"<!-- antagonistic-notice reason=(?P<reason>[a-z_]+)"
+    r"(?: model=(?P<model>[a-z0-9.-]{1,100}))?"
     r" head=(?P<head>[0-9a-f]{40}) run=(?P<run>[1-9][0-9]*) -->\Z"
 )
 
 
 def notice_body(
-    reason: str, head: str, bot_login: str, run_url: str, run_id: int, workflow: str
+    reason: str,
+    head: str,
+    bot_login: str,
+    run_url: str,
+    run_id: int,
+    workflow: str,
+    model: str | None = None,
 ) -> str:
-    """The comment, ending with the marker that names reason, head and run."""
+    """The comment, ending with a marker for its reason, head, run and model."""
     sentence, ask = SENTENCES[reason]
+    if reason == "model_unavailable":
+        if not usage_model(model):
+            raise ValueError("model_unavailable notice requires a valid model")
+        sentence = sentence.format(model=model)
     if ask:
-        sentence += " " + ASK_AGAIN.format(workflow=workflow)
+        ask_again = ASK_AGAIN_MODEL if reason == "model_unavailable" else ASK_AGAIN
+        sentence += " " + ask_again.format(workflow=workflow)
+    model_marker = f" model={model}" if reason == "model_unavailable" else ""
     return "\n".join(
         [
             f"🤖 Antagonistic review bot: this run posted no review of head"
@@ -134,6 +167,7 @@ def notice_body(
             " is not a review, and the notice counts as none of the pull"
             " request's antagonistic rounds.",
             "",
-            f"<!-- antagonistic-notice reason={reason} head={head} run={run_id} -->",
+            f"<!-- antagonistic-notice reason={reason}{model_marker}"
+            f" head={head} run={run_id} -->",
         ]
     )

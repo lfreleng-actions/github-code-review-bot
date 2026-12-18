@@ -1950,6 +1950,7 @@ The antagonistic `check.json` has no `tier` and no `approvable`:
   "head_sha": "<40 hex>", "base_ref": "main", "base_sha": "<40 hex>",
   "url": "...", "title": "...",
   "commentable": true, "settled": false, "reasons": [],
+  "session_failure": null,
   "summary": "sanitised, bounded",
   "comments": [{"path": "...", "line": 44, "start_line": 40,
                 "severity": "blocker", "body": "sanitised"}],
@@ -1968,6 +1969,14 @@ one reason per malformed comment and `capped` counts those past the
 cap. `commentable` is false with no usable verdict, a verdict about
 another target, or one whose every comment read failed validation
 while its summary flags no defect (`summary_finding`).
+`session_failure` is `session_missing` when the artifact or readable
+summary is absent. A definite agent-step failure with no usable verdict
+produces `model_unavailable` or `session_failed`; otherwise the field
+is `null`. The check parses readable summaries whatever the agent
+outcome, so an unknown or failed outcome cannot discard a usable
+verdict. The notice listing uses no other value derived from session
+output. It creates a human-readable reason from this cause and the
+selection's model, never from session text.
 `settled` is true when the check read the final message of a session
 whose agent step succeeded and it still gave nothing to post: no
 verdict block, a malformed one, another target, or every finding
@@ -1983,9 +1992,18 @@ step and the `Preserve session output` upload succeeded. Each
 applier looks its own key up in that map, so the listing is never
 repeated per pull request, and the check settles on `success` alone;
 any doubt, a skipped or failed `outcomes` job included, reads as
-`unknown`. A missing or refused artifact, a session that left no
-summary or a blank one, and an agent step or upload that did not
-succeed stay unsettled, and the next run retries them.
+`unknown`. A missing or refused artifact, a missing or blank summary,
+or an unsuccessful or unknown outcome with no usable verdict stays
+unsettled, so the next run retries it. A successful outcome with a
+readable, nonblank summary but no usable verdict settles the head:
+the run completed, and the head waits for a push or `reassess`. The
+check parses any readable summary regardless of outcome. When no
+usable verdict is present, a definite agent-step failure records
+`session_failed`, except for the exact unavailable-model line in the
+summary's `### Error` section when its identifier equals the
+selection's model, which records `model_unavailable`. An `unknown`
+outcome does not assert a session failure. The summary must match that
+fixed pattern; none of its text enters the cause or reason.
 
 ### 18.6 `result.json` (apply, per pull request; trusted)
 
@@ -2018,7 +2036,8 @@ An antagonistic `result.json` has the same identity, `reasons`,
 {
   "verdict": "commented",
   "comment_count": 3, "dropped_count": 1, "capped_count": 0,
-  "inline": true, "settled": false
+  "inline": true, "settled": false,
+  "session_failure": null
 }
 ```
 
@@ -2029,6 +2048,10 @@ went into the body, and `null` when nothing posted or the review is
 an earlier attempt's, recorded on a re-run (§19.5). `settled` copies
 the check's flag onto a refusal of a check that was not commentable;
 a refusal at a live gate is never settled.
+For an antagonistic result, `session_failure` copies the check's
+closed-set cause (`model_unavailable`, `session_failed` or
+`session_missing`), or is `null`. A workflow fallback result uses
+`null` when the check did not produce a cause.
 
 ### 18.7 `report.json` and `report.md` (report; trusted)
 
@@ -2455,6 +2478,18 @@ the other modules the applier loads. `apply_review.py` and
 `comment_review.py` each refuse a selection or check whose `mode` is
 not their own.
 
+The check parses a readable summary whatever the trusted outcomes map
+says, so an unknown outcome or agent-step failure cannot discard a
+usable verdict. It records `session_missing` for an absent artifact or
+unreadable summary. If no usable verdict exists and the agent step
+reports `failure`, `cancelled` or `timed_out`, it records
+`session_failed`, or `model_unavailable` when the summary's
+`### Error` section contains the exact unavailable-model line for the
+selection's model. An `unknown` outcome does not establish a session
+failure. The reason uses fixed text and names the trusted model. A
+successful or unknown outcome with no usable verdict keeps the
+ordinary refusal reason, such as `the final fenced block must be json`.
+
 ### 19.6 Report and ledger
 
 The report counts `commented`, `would-comment`, `refused` and
@@ -2473,6 +2508,9 @@ on the ledger alone. The scheduled scan (§19.7) relies on both: the
 ledger keeps a slot from paying a session for a head a dispatched
 run reviewed, and `already_reviewed` covers a head the ledger fetch
 missed.
+For a session failure, the result row's detail prefixes the fixed
+human-readable reason with its cause, including the selected model
+for `model_unavailable`.
 
 ### 19.7 The caller
 
@@ -2797,6 +2835,14 @@ notice and posts each one; two jobs at the end of
   the run's `pull_requests` input. It lists page 0 alone and fails
   on a second page: since the select job refuses a run that names
   more than 256 pull requests, page 0 holds every notice (§18.2).
+  When selection succeeded, it also gathers the apply results with
+  `result_fetch.py`, the same bounded and provenance-verified path as
+  the report job. The lister uses the verified `session_failure`
+  cause for the matching selected key; a missing, unreadable or
+  unverified result, or `session_missing`, leaves the entry at
+  `no_review`. The selected model comes from the verified selection,
+  not the result or session. A result-fetch problem cannot
+  remove a notice.
   `notify` runs once per entry of that list. It checks every matrix
   value by shape and the repository's owner against `inputs.org`,
   mints the apply job's
@@ -2821,10 +2867,11 @@ notice and posts each one; two jobs at the end of
   `--selection`, it reads the digest-verified selection of a run
   whose select job succeeded: another mode's selection is an error,
   and a dry run's lists nothing. Each selected entry owes
-  `no_review` unless GitHub holds this App's submitted review of its
-  `head_sha`, read from the full history; when the history read
-  fails, the script keeps the entry with a warning, since the
-  selection vouches for it and `post` reads again. When
+  `no_review`, or the verified apply result's `model_unavailable` or
+  `session_failed` cause, unless GitHub holds this App's submitted
+  review of its `head_sha`, read from the full history. When the
+  history read fails, the script keeps the entry with a warning, since
+  the selection vouches for it and `post` reads again. When
   `explicit_pull_requests` is not empty, each skipped row with a
   notifying reason owes that reason at the row's `head_sha` (§18.1);
   a scan's skipped rows owe nothing, since nobody asked for them.
@@ -2867,7 +2914,15 @@ notice and posts each one; two jobs at the end of
   The numbers in `too_large` come from `MAX_FILES` and
   `MAX_DIFF_BYTES`. The `already_reviewed` sentence says a new push
   gets a new review and does not ask again, since `reassess` does not
-  override that rule.
+  override that rule. A selected head with a verified
+  `model_unavailable` cause says the session could not start because
+  the selection's model is unavailable to the review bot's Copilot
+  account; it says to dispatch this workflow naming the pull request
+  with `reassess` on and another `model`, or change the default. A
+  `session_failed` cause says the session failed before producing a
+  review, points to the run and gives the usual `no_review` ask-again
+  instruction. These are notice reasons, not selection skip reasons.
+  Neither sentence carries session text.
 - **`post`.** Runs once per matrix entry with a token that can write
   pull requests on that one repository. An unknown reason, a head
   that is not a commit SHA, or a run URL other than
@@ -2879,11 +2934,11 @@ notice and posts each one; two jobs at the end of
   its head is still the entry's, this App has no submitted review
   of that head in the full history, and this App has posted no
   notice for the same head and reason. The first and third apply to
-  `no_review` alone, owed for a pull request selection picked: a
-  refusal owes its notice whatever the pull request's state and
-  whatever this App reviewed before, since selection checks the
-  author before the state and the state and round cap before
-  `already_reviewed`. A comment
+  selected-head outcomes (`no_review`, `model_unavailable` and
+  `session_failed`); a refused selection or skipped request owes its
+  notice whatever the pull request's state and whatever this App
+  reviewed before, since selection checks the author before the state
+  and the state and round cap before `already_reviewed`. A comment
   counts as such a notice when GitHub types its author `Bot`, its
   login folds to this App's, and its body ends with the marker
   naming that head and reason, so a human who copies the marker
