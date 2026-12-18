@@ -1267,6 +1267,7 @@ class ApplyContracts(ReusableWorkflowCase):
         self.assertEqual(fallback["if"], "always()")
         run = flatten(fallback["run"])
         self.assertIn('verdict: "failed"', run)
+        self.assertIn("session_failure: null", run)
         upload = self.action("apply", UPLOAD)
         self.assertEqual(upload["if"], "always()")
         self.assertEqual(upload["with"]["retention-days"], 90)
@@ -2728,6 +2729,15 @@ class NoticeContracts(ReusableWorkflowCase):
         listing = self.step("notices", "list")
         self.assertEqual(listing["env"]["GH_TOKEN"], "${{ github.token }}")
 
+    def test_optional_result_gather_times_out_before_notice_job(self) -> None:
+        """A stalled optional fetch leaves time to list fallback notices."""
+        gather = self.step("notices", "Gather verified apply results")
+        self.assertEqual(gather["timeout-minutes"], 5)
+        self.assertLess(
+            gather["timeout-minutes"], self.jobs["notices"]["timeout-minutes"]
+        )
+        self.assertIs(gather["continue-on-error"], True)
+
     def test_notices_evidence_arrives_by_id_and_is_verified_before_use(
         self,
     ) -> None:
@@ -2758,9 +2768,19 @@ class NoticeContracts(ReusableWorkflowCase):
             self.steps("notices").index(checkout),
             self.steps("notices").index(download),
             self.position("notices", "Verify evidence bytes"),
+            self.position("notices", "Gather verified apply results"),
             self.position("notices", "list"),
         ]
         self.assertEqual(order, sorted(order))
+        results = self.step("notices", "Gather verified apply results")
+        self.assertEqual(results["if"], "needs.select.result == 'success'")
+        self.assertIs(results["continue-on-error"], True)
+        self.assertEqual(results["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertIn("review-assets/scripts/result_fetch.py", flatten(results["run"]))
+        self.assertIn(
+            "--selection evidence/selection.json --output results",
+            flatten(results["run"]),
+        )
 
     def test_notices_lists_page_0_from_the_selection_or_the_input(self) -> None:
         """The verified selection when select succeeded, the run's input when
@@ -2777,6 +2797,8 @@ class NoticeContracts(ReusableWorkflowCase):
         )
         self.assertIn("source=(--selection evidence/selection.json)", run)
         self.assertIn('source=(--pull-requests "$PULL_REQUESTS")', run)
+        self.assertIn("results=(--results results)", run)
+        self.assertIn('"${results[@]}"', run)
         self.assertNotIn("--page", run)
         self.assertIn('if [ "$pages" -gt 1 ]; then', run)
 
@@ -2814,10 +2836,21 @@ class NoticeContracts(ReusableWorkflowCase):
         """Every matrix value by shape, the owner against the trusted org."""
         provenance = self.step("notify", "Require trusted provenance")
         self.assertEqual(provenance["env"]["ORG"], "${{ inputs.org }}")
-        for value in ("key", "repository", "repo_name", "number", "head_sha", "reason"):
+        for value in (
+            "key",
+            "repository",
+            "repo_name",
+            "number",
+            "head_sha",
+            "reason",
+            "model",
+        ):
             with self.subTest(value=value):
                 self.assertIn(f"${{{{ matrix.{value} }}}}", provenance["env"].values())
         self.assertIn('[ "${owner,,}" = "${ORG,,}" ]', flatten(provenance["run"]))
+        self.assertIn(
+            'if [ "$REASON" = model_unavailable ]; then', flatten(provenance["run"])
+        )
         self.assertLess(
             self.position("notify", "Require trusted provenance"),
             self.position("notify", "notice-token"),
@@ -2861,6 +2894,7 @@ class NoticeContracts(ReusableWorkflowCase):
         self.assertEqual(
             post["env"]["BOT_SLUG"], "${{ steps.notice-token.outputs.app-slug }}"
         )
+        self.assertEqual(post["env"]["MODEL"], "${{ matrix.model }}")
         self.assertEqual(post["env"]["WORKFLOW_REPOSITORY"], "${{ github.repository }}")
         self.assertEqual(
             post["env"]["RUN_URL"],
@@ -2871,7 +2905,8 @@ class NoticeContracts(ReusableWorkflowCase):
         self.assertIn(
             "python3 review-assets/scripts/review_notice.py post"
             ' --repository "$REPOSITORY" --number "$NUMBER"'
-            ' --head "$HEAD_SHA" --reason "$REASON" --bot-slug "$BOT_SLUG"'
+            ' --head "$HEAD_SHA" --reason "$REASON" --model "$MODEL"'
+            ' --bot-slug "$BOT_SLUG"'
             " --bot-authors-file review-assets/config/antagonistic-authors.txt"
             ' --run-id "$RUN_ID" --run-url "$RUN_URL"'
             ' --workflow-repository "$WORKFLOW_REPOSITORY"'
@@ -3120,7 +3155,10 @@ class NoticeRuns(ReusableWorkflowCase):
         """The selection after a select job that succeeded, else the input."""
         self.assertEqual(self.listing("1"), 0, self.log)
         arguments = (self.tmp / "arguments").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments[-2:], ["--selection", "evidence/selection.json"])
+        self.assertEqual(
+            arguments[-4:],
+            ["--selection", "evidence/selection.json", "--results", "results"],
+        )
         self.assertEqual(self.listing("1", selected="failure"), 0, self.log)
         arguments = (self.tmp / "arguments").read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments[-2:], ["--pull-requests", "repo#1 repo#2"])

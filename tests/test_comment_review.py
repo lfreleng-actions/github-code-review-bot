@@ -150,6 +150,7 @@ class CheckCommandTests(Tree):
 
     def check(self, *extra: str) -> tuple[str, dict[str, Any]]:
         """Run check; return stdout and check.json."""
+        outcome = [] if "--agent-outcome" in extra else ["--agent-outcome", "success"]
         out = run(
             [
                 "check",
@@ -164,6 +165,7 @@ class CheckCommandTests(Tree):
                 "--summary",
                 str(self.root / "out" / "check-summary.md"),
                 *extra,
+                *outcome,
             ]
         )
         return out, json.loads((self.root / "out" / "check.json").read_text())
@@ -219,8 +221,54 @@ class CheckCommandTests(Tree):
         out, check = self.check()
         self.assertEqual(out, "commentable=false\ncomments=0\n")
         self.assertEqual(check["reasons"], ["no session summary"])
+        self.assertEqual(check["session_failure"], "session_missing")
         out, check = self.check("--failure", "the review job produced no session")
         self.assertEqual(check["reasons"], ["the review job produced no session"])
+        self.assertEqual(check["session_failure"], "session_missing")
+
+    def test_failed_outcome_records_a_closed_set_session_cause(self) -> None:
+        """Only the fixed Error pattern and trusted selected model name the cause."""
+        cases = [
+            (
+                '### Error\nExecution failed: Model "gpt-6-astra" is not available.\n'
+                "**markdown** @someone [link](https://evil.example/) fake-model-99\n",
+                "model_unavailable",
+                "the review session failed: model gpt-6-astra is not available "
+                "to the review account",
+            ),
+            (
+                '### Error\nExecution failed: Model "gpt-6-other" is not available.\n',
+                "session_failed",
+                "the review session failed before it produced a review",
+            ),
+            (
+                "### Error\nThe session ended unexpectedly.\n",
+                "session_failed",
+                "the review session failed before it produced a review",
+            ),
+            (
+                '### Output\nExecution failed: Model "gpt-6-astra" is not available.\n',
+                "session_failed",
+                "the review session failed before it produced a review",
+            ),
+        ]
+        for summary, cause, reason in cases:
+            with self.subTest(cause=cause, summary=summary):
+                (self.session / "session-summary.md").write_text(summary)
+                _, check = self.check("--agent-outcome", "failure")
+                self.assertEqual(check["session_failure"], cause)
+                self.assertEqual(check["reasons"], [reason])
+                self.assertNotIn("gpt-6-other", check["reasons"][0])
+                self.assertNotIn(
+                    "the final fenced block must be json", check["reasons"]
+                )
+
+    def test_successful_session_without_json_keeps_the_existing_reason(self) -> None:
+        """A missing verdict from a successful session is not a session failure."""
+        (self.session / "session-summary.md").write_text("I found no JSON block.\n")
+        _, check = self.check("--agent-outcome", "success")
+        self.assertIsNone(check["session_failure"])
+        self.assertEqual(check["reasons"], ["the final fenced block must be json"])
 
     def test_an_approve_selection_is_refused(self) -> None:
         """The commenting check never reads an approve run's evidence."""
@@ -274,13 +322,37 @@ class CheckCommandTests(Tree):
     def test_a_summary_from_an_unsuccessful_agent_step_is_not_settled(self) -> None:
         """A timed-out or failed session can still upload a summary; retry it."""
         (self.session / "session-summary.md").write_text("No block.\n")
-        for outcome in ("failure", "cancelled", "unknown", ""):
+        for outcome in ("failure", "cancelled", "timed_out", "unknown", ""):
             with self.subTest(outcome=outcome):
                 out, check = self.check("--agent-outcome", outcome)
                 self.assertEqual(out, "commentable=false\ncomments=0\n")
                 self.assertIs(check["settled"], False)
-        _, check = self.check()
+                expected = (
+                    "session_failed"
+                    if outcome in {"failure", "cancelled", "timed_out"}
+                    else None
+                )
+                self.assertEqual(check["session_failure"], expected)
+        _, check = self.check("--agent-outcome", "unknown")
         self.assertIs(check["settled"], False)
+
+    def test_a_valid_verdict_survives_unknown_or_missing_agent_outcome(self) -> None:
+        """Uncertain outcomes do not discard a verdict or invent a failure."""
+        (self.session / "session-summary.md").write_text(verdict_text())
+        for outcome in ("unknown", ""):
+            with self.subTest(outcome=outcome):
+                _, check = self.check("--agent-outcome", outcome)
+                self.assertIs(check["commentable"], True)
+                self.assertIs(check["settled"], False)
+                self.assertIsNone(check["session_failure"])
+
+    def test_a_valid_verdict_survives_a_failed_agent_step(self) -> None:
+        """A usable summary remains commentable even if its step later failed."""
+        (self.session / "session-summary.md").write_text(verdict_text())
+        _, check = self.check("--agent-outcome", "failure")
+        self.assertIs(check["commentable"], True)
+        self.assertIs(check["settled"], False)
+        self.assertIsNone(check["session_failure"])
 
 
 class CommentCommandTests(Tree):
@@ -1040,8 +1112,11 @@ class CommentCommandTests(Tree):
         }
         self.check = comments.check(entry(), None, failure="no session summary")
         self.check["usage"] = usage
+        self.check["session_failure"] = "session_failed"
         self.write_check()
-        self.assertEqual(self.comment()["usage"], usage)
+        result = self.comment()
+        self.assertEqual(result["usage"], usage)
+        self.assertEqual(result["session_failure"], "session_failed")
 
     def test_a_settled_check_yields_a_settled_refusal(self) -> None:
         """The report records this refusal, so it carries the check's flag."""
