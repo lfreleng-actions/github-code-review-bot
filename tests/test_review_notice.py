@@ -52,6 +52,7 @@ def live(number: int = 7, **overrides: Any) -> dict[str, Any]:
         "number": number,
         "state": "OPEN",
         "head_sha": HEAD,
+        "labels": [],
         "author": {"login": MONKEY, "is_bot": True},
         "title": TITLE,
         "body": BODY,
@@ -202,7 +203,6 @@ class Case(unittest.TestCase):
 class ClassificationTest(unittest.TestCase):
     """Every skip reason is notifying or silent, never both, never neither."""
 
-    @unittest.expectedFailure
     def test_the_maintainer_opt_out_is_silent(self) -> None:
         """An opted-out pull request receives no skip notice."""
         self.assertIn("no_agent", text.SILENT)
@@ -537,11 +537,15 @@ class ListFromNamesTest(Case):
                 raise notice.github.GitHubError(
                     "Resource not accessible by integration"
                 )
-            pull = {
+            pull: dict[str, Any] = {
                 "number": variables["number"],
                 "state": "OPEN",
                 "headRefOid": OTHER,
                 "author": {"__typename": "Bot", "login": MONKEY},
+                "labels": {
+                    "nodes": [],
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                },
             }
             return {"repository": {"nameWithOwner": REPO, "pullRequest": pull}}
 
@@ -642,6 +646,20 @@ class PostTest(Case):
                 code, out = self.post()
                 self.assertEqual((code, self.gh.writes), (0, []))
                 self.assertIn("no notice", out)
+
+    def test_a_live_opt_out_label_stops_a_notice_after_selection(self) -> None:
+        """A label added after selection prevents its live notice."""
+        self.gh.states[7] = live(labels=["no-agent"])
+        code, out = self.post()
+        self.assertEqual((code, self.gh.writes), (0, []))
+        self.assertIn("no-agent opt-out label", out)
+
+    def test_a_case_variant_is_the_opt_out_label(self) -> None:
+        """A mixed-case opt-out label prevents a notice."""
+        self.gh.states[7] = live(labels=["No-Agent"])
+        code, out = self.post()
+        self.assertEqual((code, self.gh.writes), (0, []))
+        self.assertIn("no-agent opt-out label", out)
 
     def test_a_named_request_is_told_whoever_opened_it(self) -> None:
         """A person's pull request skipped as ``human_author`` gets its notice."""

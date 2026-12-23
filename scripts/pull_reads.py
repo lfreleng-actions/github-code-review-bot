@@ -23,6 +23,7 @@ from pull_checks import (
     require_object,
     rollup_of,
 )
+from pull_labels import labels_of
 
 COPILOT_LOGINS = frozenset(
     {
@@ -59,7 +60,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       headRefOid headRefName baseRefName baseRef { target { oid } }
       isCrossRepository
       headRepository { nameWithOwner }
-      labels(first: 50) { nodes { name } }
+      labels(first: 50) { nodes { name } pageInfo { hasNextPage endCursor } }
       commits(last: 1) { totalCount nodes { commit { statusCheckRollup { state
         contexts(first: 100) { totalCount nodes { __typename
           ... on CheckRun { name status conclusion }
@@ -95,7 +96,8 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     nameWithOwner
     pullRequest(number: $number) {
-      number state headRefOid author { __typename login } }
+      number state headRefOid author { __typename login }
+      labels(first: 50) { nodes { name } pageInfo { hasNextPage endCursor } } }
   }
 }
 """
@@ -344,6 +346,7 @@ def pull_author_state(repository: str, number: int) -> dict[str, Any]:
         "state": state,
         "author": author_of(pr.get("author"), context),
         "head_sha": github.require_sha(pr, "headRefOid", context),
+        "labels": labels_of(pr, repository, number),
     }
 
 
@@ -391,6 +394,7 @@ def pull_state(
         pr.get("reviews"), head_sha, context
     )
     copilot_threads, thread_authors = threads_of(pr.get("reviewThreads"), context)
+    labels = labels_of(pr, repository, number)
     return {
         "repository": full,
         "repo_name": full.partition("/")[2],
@@ -411,10 +415,7 @@ def pull_state(
         "base_ref": github.require_str(pr, "baseRefName", context),
         "base_sha": base_tip(pr, context),
         "is_fork": require_bool(pr, "isCrossRepository", context),
-        "labels": [
-            github.require_str(node, "name", context)
-            for node in nodes_of(pr.get("labels"), context)
-        ],
+        "labels": labels,
         "created_at": github.require_str(pr, "createdAt", context),
         "updated_at": github.require_str(pr, "updatedAt", context),
         "mergeable": mergeable,

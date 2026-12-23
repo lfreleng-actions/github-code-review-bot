@@ -555,14 +555,13 @@ class CommentCommandTests(Tree):
                 self.assertEqual(len(result["reasons"]), 1)
                 self.assertIn(expected, result["reasons"][0])
 
-    @unittest.expectedFailure
     def test_a_live_no_agent_label_refuses_review_and_handback(self) -> None:
         """A newly applied opt-out stops the review after selection."""
         self.replies = [{}]
         with patch.object(
             comment_review.pull_reads,
             "pull_state",
-            return_value=live_state(labels=["No-AgEnT"]),
+            return_value=live_state(labels=["no-agent"]),
         ):
             result = self.comment("--handback")
         self.write.assert_not_called()

@@ -92,11 +92,12 @@ NOTIFYING = frozenset(SENTENCES) - OWN_REASONS
 # The skip reasons that never do: a repository that is archived,
 # outside the organisation or without a head repository, where a
 # comment is impossible or misplaced; the review feedback rules, which
-# hold back a scan alone and so never meet a named pull request; and
-# the reasons the approve mode alone records.
+# hold back a scan alone and so never meet a named pull request; the
+# maintainer opt-out; and the reasons the approve mode alone records.
 SILENT = frozenset(
     {
         "repository",
+        "no_agent",
         "changes_requested",
         "copilot_pending",
         "copilot_feedback",
