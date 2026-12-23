@@ -202,6 +202,12 @@ class Case(unittest.TestCase):
 class ClassificationTest(unittest.TestCase):
     """Every skip reason is notifying or silent, never both, never neither."""
 
+    @unittest.expectedFailure
+    def test_the_maintainer_opt_out_is_silent(self) -> None:
+        """An opted-out pull request receives no skip notice."""
+        self.assertIn("no_agent", text.SILENT)
+        self.assertNotIn("no_agent", text.SENTENCES)
+
     def test_every_skip_reason_is_classified_once(self) -> None:
         """A rule added later fails here until someone classifies it."""
         self.assertEqual(text.NOTIFYING | text.SILENT, frozenset(rules.SKIP_REASONS))

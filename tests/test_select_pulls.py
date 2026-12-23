@@ -1205,11 +1205,14 @@ class AuthorAssociationTest(SelectionCase):
         selection, _, _ = self.run_main("--pull-requests", "alpha#1")
         self.assert_only_skip(selection, "untrusted_author")
 
+    @unittest.expectedFailure
     def test_the_reason_follows_the_author_reasons(self) -> None:
-        """``untrusted_author`` sits directly after the two author reasons."""
+        """The opt-out reason follows the author reasons and precedes closed."""
         reasons = list(rules.SKIP_REASONS)
         self.assertEqual(reasons[reasons.index("human_author") + 1], "untrusted_author")
         self.assertEqual(reasons.index("human_author"), reasons.index("bot_author") + 1)
+        self.assertEqual(reasons[reasons.index("untrusted_author") + 1], "no_agent")
+        self.assertEqual(reasons[reasons.index("no_agent") + 1], "closed")
 
     def test_trusted_associations(self) -> None:
         """OWNER and MEMBER, and nothing else, are trusted."""
@@ -1625,6 +1628,38 @@ class AntagonisticSelectionTest(SelectionCase):
             entries=entries,
         )
         return selection
+
+    @unittest.expectedFailure
+    def test_no_agent_label_skips_antagonistic_scan_and_is_counted(self) -> None:
+        """A scan skips an opted-out pull request but keeps an unlabelled one."""
+        self.add_bot("alpha", 1)
+        self.add_bot("beta", 2, labels={"nodes": [{"name": "No-Agent"}]})
+        selection = self.run_antagonistic()
+        self.assertEqual(
+            [entry["key"] for entry in selection["pull_requests"]], ["alpha-1"]
+        )
+        self.assertEqual(selection["skip_counts"]["no_agent"], 1)
+        self.assertEqual(
+            list(selection["skip_counts"]),
+            list(rules.SKIP_REASONS),
+        )
+        self.assertEqual(selection["skipped"][0]["reason"], "no_agent")
+
+    @unittest.expectedFailure
+    def test_no_agent_label_skips_a_named_antagonistic_pull_request(self) -> None:
+        """Naming a pull request does not lift the maintainer's opt-out."""
+        self.add_bot("alpha", 1, labels={"nodes": [{"name": "no-agent"}]})
+        selection = self.run_antagonistic("--pull-requests", "alpha#1")
+        self.assert_only_skip(selection, "no_agent")
+
+    def test_no_agent_label_does_not_skip_approve_mode(self) -> None:
+        """The pull request opt-out applies to antagonistic mode alone."""
+        self.gh.add("alpha", 1, labels={"nodes": [{"name": "no-agent"}]})
+        selection, _, _ = self.run_main()
+        self.assertEqual(
+            [entry["key"] for entry in selection["pull_requests"]], ["alpha-1"]
+        )
+        self.assertEqual(selection["skip_counts"]["no_agent"], 0)
 
     def test_a_settled_refusal_waits_for_reassess(self) -> None:
         """The report's ledger skips a settled refusal; a failure is retried."""
