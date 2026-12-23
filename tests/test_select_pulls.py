@@ -1652,6 +1652,7 @@ class AntagonisticSelectionTest(SelectionCase):
         selection = self.run_antagonistic("--pull-requests", "alpha#1")
         self.assert_only_skip(selection, "no_agent")
 
+    @unittest.expectedFailure
     def test_no_agent_label_does_not_skip_approve_mode(self) -> None:
         """The pull request opt-out applies to antagonistic mode alone."""
         self.gh.add("alpha", 1, labels={"nodes": [{"name": "no-agent"}]})

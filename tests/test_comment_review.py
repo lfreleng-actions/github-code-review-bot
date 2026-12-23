@@ -555,6 +555,21 @@ class CommentCommandTests(Tree):
                 self.assertEqual(len(result["reasons"]), 1)
                 self.assertIn(expected, result["reasons"][0])
 
+    @unittest.expectedFailure
+    def test_a_live_no_agent_label_refuses_review_and_handback(self) -> None:
+        """A newly applied opt-out stops the review after selection."""
+        self.replies = [{}]
+        with patch.object(
+            comment_review.pull_reads,
+            "pull_state",
+            return_value=live_state(labels=["No-AgEnT"]),
+        ):
+            result = self.comment("--handback")
+        self.write.assert_not_called()
+        self.assertEqual(result["verdict"], "refused")
+        self.assertFalse(result["handback"])
+        self.assertIn("no-agent", result["reasons"][0])
+
     def test_a_changed_base_refuses(self) -> None:
         """Anchors computed against one comparison are not posted on another."""
         cases: list[tuple[dict[str, Any], str]] = [

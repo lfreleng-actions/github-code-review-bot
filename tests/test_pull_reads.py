@@ -275,6 +275,93 @@ class SearchOpenPullsTest(ReadsCase):
 class PullStateTest(ReadsCase):
     """``pull_state`` normalises one GraphQL reply into the selection's view."""
 
+    @unittest.expectedFailure
+    def test_labels_reject_a_repeated_page_cursor(self) -> None:
+        """A non-advancing label connection fails instead of looping."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "org/alpha",
+                        "pullRequest": {
+                            "number": 7,
+                            "labels": {
+                                "nodes": [],
+                                "pageInfo": {
+                                    "hasNextPage": True,
+                                    "endCursor": "cursor-1",
+                                },
+                            },
+                        },
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(
+                github, "run_gh", side_effect=[reply(initial), next_page]
+            ) as gh,
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+        self.assertEqual(gh.call_count, 2)
+
+    @unittest.expectedFailure
+    def test_labels_reject_a_page_for_another_repository(self) -> None:
+        """A later label page cannot be taken from another repository."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "other/alpha",
+                        "pullRequest": pull_node(),
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(github, "run_gh", side_effect=[reply(initial), next_page]),
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+
+    @unittest.expectedFailure
+    def test_labels_reject_a_missing_pull_request_on_a_later_page(self) -> None:
+        """A later label page must still identify the requested pull request."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "org/alpha",
+                        "pullRequest": None,
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(github, "run_gh", side_effect=[reply(initial), next_page]),
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+
     def test_query_targets_the_pull_request_as_a_read(self) -> None:
         """One read-only GraphQL call carries the owner, name and number."""
         with patch.object(github, "run_gh", return_value=reply(pull_node())) as gh:
