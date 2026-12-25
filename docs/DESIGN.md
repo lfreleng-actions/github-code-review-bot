@@ -357,6 +357,7 @@ records a count for every reason, zero included:
 | `bot_author`           | Approve mode: author is a Bot or App (`is_bot`, typename `Bot`, login ending `[bot]`) or absent. Antagonistic mode: a bot the author list does not name, or absent |
 | `human_author`         | Antagonistic mode alone: the author is a human and `review_human_authors` is off                                                                                   |
 | `untrusted_author`     | `authorAssociation` is not `OWNER` or `MEMBER`, or is missing: approve mode, or a human with `review_human_authors`                                                |
+| `no_agent`             | A case-insensitive `no-agent` label opts out; naming the pull request won't override it                                                                            |
 | `closed`               | Not `OPEN` at read time                                                                                                                                            |
 | `draft`                | `isDraft`                                                                                                                                                          |
 | `conflicting`          | `mergeable == CONFLICTING`; `UNKNOWN` does not skip                                                                                                                |
@@ -2121,6 +2122,15 @@ again, so it never widens a scan. The selection records it, the live
 gate (§19.5) applies the same rule, and the report header shows it.
 Such a pull request is never handed back (§19.9).
 
+A pull request carrying a case-insensitive `no-agent` label opts out
+of antagonistic reviews. The opt-out applies to scans and named
+pull requests: naming one lifts the review-feedback rules, not this
+opt-out. Remove the label to admit it on a later run; approve mode
+ignores it. Selection reads every page of the label connection, so
+labels beyond the first page still apply. The live gate re-reads
+labels before posting and refuses if the opt-out appeared during the
+session, preventing both the review and its hand-back.
+
 The CI rules (`ci_pending`, `ci_failing`, `ci_none`) do not apply.
 They exist because an approval relies on green CI; a comment does
 not, and a bot pull request from a fork whose workflows await a
@@ -2389,8 +2399,9 @@ The write token mints on the same terms as §8.3, gated on
 pull request and refuses, with a reason each, unless the pull request
 is `OPEN`, not a draft, at the same head against the same base ref
 and base SHA (§8.3; the check anchored its comments on that diff),
-still by a listed bot, and carries no review from this App on that
-head, reading the full review history as the selection does. The
+still by a listed bot, carries no case-insensitive `no-agent` label,
+and carries no review from this App on that head, reading the full
+review history as the selection does. The
 apply job holds one lock per pull request across live antagonistic runs
 (`code-review-antagonistic-apply-<repository>-<number>`), whatever
 the head, so a second dispatch naming the pull request reaches that
@@ -2855,7 +2866,8 @@ notice and posts each one; two jobs at the end of
   review feedback rules (`changes_requested`, `copilot_pending`,
   `copilot_feedback`, `reviewer_feedback`, `copilot_unreviewed` and
   `copilot_findings`), which skip a scanned pull request alone and so
-  never meet a named one (§19.2); and
+  never meet a named one (§19.2); `no_agent`, the maintainer opt-out;
+  and
   the reasons the approve mode alone records. The sentences for
   `no_review`, `selection_failed`, `moved`, `cap` and
   `already_assessed` end by saying how to ask again: dispatch
@@ -2872,13 +2884,16 @@ notice and posts each one; two jobs at the end of
   pull requests on that one repository. An unknown reason, a head
   that is not a commit SHA, or a run URL other than
   `https://github.com/<workflow repository>/actions/runs/<run id>`
-  is a usage error. It re-reads the pull request's state, author and
-  head alone (`pull_reads.pull_author_state`), which still answers
-  once someone deletes the base branch, and posts when all four
-  conditions hold, whoever authored it: the pull request is open,
-  its head is still the entry's, this App has no submitted review
-  of that head in the full history, and this App has posted no
-  notice for the same head and reason. The first and third apply to
+  is a usage error. It re-reads the pull request's state, author,
+  head and every label page (`pull_reads.pull_author_state`), which
+  still answers once someone deletes the base branch. It refuses to
+  post any notice when the pull request carries the
+  case-insensitive `no-agent` label, including for `refused` and
+  `selection_failed`; otherwise, it posts when all four conditions
+  hold, whoever authored it: the pull request is open, its head is
+  still the entry's, this App has no submitted review of that head in
+  the full history, and this App has posted no notice for the same
+  head and reason. The first and third apply to
   `no_review` alone, owed for a pull request selection picked: a
   refusal owes its notice whatever the pull request's state and
   whatever this App reviewed before, since selection checks the

@@ -26,6 +26,7 @@ SKIP_REASONS = (
     "bot_author",
     "human_author",
     "untrusted_author",
+    "no_agent",
     "closed",
     "draft",
     "conflicting",
@@ -54,6 +55,7 @@ SKIP_REASONS = (
 # The antagonistic mode's thread rule counts a person's thread by the
 # same two associations.
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER"})
+NO_AGENT_LABEL = "no-agent"
 # The CI rule: the rollup states that keep the approve mode waiting.
 CI_SKIPS = {"pending": "ci_pending", "failure": "ci_failing", "none": "ci_none"}
 # A pending review was never submitted and a dismissed one no longer
@@ -369,6 +371,13 @@ def mode_skip(state: dict[str, Any], rules: Rules) -> str | None:
     return None
 
 
+def has_no_agent_label(state: dict[str, Any]) -> bool:
+    """Whether the pull request carries the case-insensitive opt-out label."""
+    return any(
+        str(label).casefold() == NO_AGENT_LABEL for label in state.get("labels", [])
+    )
+
+
 def first_skip(state: dict[str, Any], rules: Rules) -> str | None:
     """The first skip rule the pull request's state trips, in table order."""
     if state["repository_archived"] or state["head_repository"] is None:
@@ -389,6 +398,8 @@ def first_skip(state: dict[str, Any], rules: Rules) -> str | None:
         state.get("author_association")
     ):
         return "untrusted_author"
+    if rules.mode == "antagonistic" and has_no_agent_label(state):
+        return "no_agent"
     if state["state"] != "OPEN":
         return "closed"
     if state["is_draft"]:

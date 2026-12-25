@@ -112,7 +112,10 @@ def pull_node(**overrides: Any) -> dict[str, Any]:
         "baseRef": {"target": {"oid": BASE}},
         "isCrossRepository": True,
         "headRepository": {"nameWithOwner": "alice/alpha"},
-        "labels": {"nodes": [{"name": "bug"}]},
+        "labels": {
+            "nodes": [{"name": "bug"}],
+            "pageInfo": {"hasNextPage": False, "endCursor": None},
+        },
         "commits": {
             "totalCount": 2,
             "nodes": [
@@ -275,8 +278,92 @@ class SearchOpenPullsTest(ReadsCase):
 class PullStateTest(ReadsCase):
     """``pull_state`` normalises one GraphQL reply into the selection's view."""
 
+    def test_labels_reject_a_repeated_page_cursor(self) -> None:
+        """A non-advancing label connection fails instead of looping."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "org/alpha",
+                        "pullRequest": {
+                            "number": 7,
+                            "labels": {
+                                "nodes": [],
+                                "pageInfo": {
+                                    "hasNextPage": True,
+                                    "endCursor": "cursor-1",
+                                },
+                            },
+                        },
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(
+                github, "run_gh", side_effect=[reply(initial), next_page]
+            ) as gh,
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+        self.assertEqual(gh.call_count, 2)
+
+    def test_labels_reject_a_page_for_another_repository(self) -> None:
+        """A later label page cannot be taken from another repository."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "other/alpha",
+                        "pullRequest": pull_node(),
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(github, "run_gh", side_effect=[reply(initial), next_page]),
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+
+    def test_labels_reject_a_missing_pull_request_on_a_later_page(self) -> None:
+        """A later label page must still identify the requested pull request."""
+        initial = pull_node(
+            labels={
+                "nodes": [],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
+            }
+        )
+        next_page = json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": "org/alpha",
+                        "pullRequest": None,
+                    }
+                }
+            }
+        )
+        with (
+            patch.object(github, "run_gh", side_effect=[reply(initial), next_page]),
+            self.assertRaises(github.GitHubError),
+        ):
+            reads.pull_state("org/alpha", 7)
+
     def test_query_targets_the_pull_request_as_a_read(self) -> None:
-        """One read-only GraphQL call carries the owner, name and number."""
+        """The initial read-only GraphQL call carries owner, name and number."""
         with patch.object(github, "run_gh", return_value=reply(pull_node())) as gh:
             reads.pull_state("org/alpha", 7)
         gh.assert_called_once()
@@ -288,6 +375,7 @@ class PullStateTest(ReadsCase):
             payload["variables"], {"owner": "org", "name": "alpha", "number": 7}
         )
         self.assertIn("isCrossRepository", payload["query"])
+        self.assertIn("pageInfo { hasNextPage endCursor }", payload["query"])
 
     def test_extracts_fields(self) -> None:
         """Every field is typed and the derived flags are computed."""
@@ -846,7 +934,7 @@ class PullIdentityTest(ReadsCase):
 
 
 class PullAuthorStateTest(ReadsCase):
-    """``pull_author_state`` reads the state, author and head, and nothing else."""
+    """``pull_author_state`` reads labels without checks or review history."""
 
     def author_state_of(
         self, node: dict[str, Any] | None, **kwargs: Any
@@ -863,6 +951,7 @@ class PullAuthorStateTest(ReadsCase):
         for field in ("statusCheckRollup", "CheckRun", "StatusContext", "reviews"):
             with self.subTest(field=field):
                 self.assertNotIn(field, reads.AUTHOR_STATE_QUERY)
+        self.assertIn("labels(first: 50)", reads.AUTHOR_STATE_QUERY)
 
     def test_extracts_pull_state_keys(self) -> None:
         """The fields come back under ``pull_state``'s keys."""
@@ -874,6 +963,7 @@ class PullAuthorStateTest(ReadsCase):
                 "state": "OPEN",
                 "author": {"login": "bot[bot]", "is_bot": True},
                 "head_sha": HEAD,
+                "labels": ["bug"],
             },
         )
         deleted = self.author_state_of(pull_node(author=None))

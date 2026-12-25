@@ -44,7 +44,7 @@ from notice_text import MARKER_RE, NOTIFYING, SENTENCES, notice_body
 from pull_reads import SelectionError
 from select_pulls import MATRIX_LIMIT
 from selection_inputs import BOT_LOGIN_RE, bot_identity, parse_pull_requests
-from selection_rules import reviewed_by
+from selection_rules import has_no_agent_label, reviewed_by
 
 MODE = "antagonistic"
 SOURCE = "review_notice"
@@ -258,6 +258,8 @@ def why_not(args: argparse.Namespace, bot_login: str) -> str | None:
     """
     repository, number, head = args.repository, args.number, args.head
     state = pull_reads.pull_author_state(repository, number)
+    if has_no_agent_label(state):
+        return "pull request carries the no-agent opt-out label"
     selected = args.reason == "no_review"
     if selected and state["state"] != "OPEN":
         return f"the pull request is {str(state['state']).lower()}"

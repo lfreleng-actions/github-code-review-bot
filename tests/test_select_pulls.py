@@ -98,7 +98,7 @@ def pull_node(repo: str, number: int, **overrides: Any) -> dict[str, Any]:
         "baseRef": {"target": {"oid": BASE}},
         "isCrossRepository": False,
         "headRepository": {"nameWithOwner": f"org/{repo}"},
-        "labels": {"nodes": []},
+        "labels": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
         "commits": {
             "totalCount": 1,
             "nodes": [{"commit": {"statusCheckRollup": rollup("SUCCESS")}}],
@@ -209,13 +209,31 @@ class FakeGitHub:
             repo = f"{variables['owner']}/{variables['name']}"
             if "reviewThreads(first: 50, after: $cursor)" in request["query"]:
                 return self.thread_page(repo, variables["number"], variables["cursor"])
+            pull = self.pulls.get((repo, variables["number"]))
+            if pull is not None:
+                pull = dict(pull)
+                labels = pull["labels"]["nodes"]
+                if "labels(first: 50, after: $cursor)" in request["query"]:
+                    start = int(variables["cursor"])
+                else:
+                    start = 0
+                label_page = labels[start : start + 50]
+                pull["labels"] = {
+                    "nodes": label_page,
+                    "pageInfo": {
+                        "hasNextPage": start + len(label_page) < len(labels),
+                        "endCursor": str(start + len(label_page))
+                        if start + len(label_page) < len(labels)
+                        else None,
+                    },
+                }
             return json.dumps(
                 {
                     "data": {
                         "repository": {
                             "nameWithOwner": repo,
                             "isArchived": repo in self.archived,
-                            "pullRequest": self.pulls.get((repo, variables["number"])),
+                            "pullRequest": pull,
                         }
                     }
                 }
@@ -1206,10 +1224,12 @@ class AuthorAssociationTest(SelectionCase):
         self.assert_only_skip(selection, "untrusted_author")
 
     def test_the_reason_follows_the_author_reasons(self) -> None:
-        """``untrusted_author`` sits directly after the two author reasons."""
+        """The opt-out reason follows the author reasons and precedes closed."""
         reasons = list(rules.SKIP_REASONS)
         self.assertEqual(reasons[reasons.index("human_author") + 1], "untrusted_author")
         self.assertEqual(reasons.index("human_author"), reasons.index("bot_author") + 1)
+        self.assertEqual(reasons[reasons.index("untrusted_author") + 1], "no_agent")
+        self.assertEqual(reasons[reasons.index("no_agent") + 1], "closed")
 
     def test_trusted_associations(self) -> None:
         """OWNER and MEMBER, and nothing else, are trusted."""
@@ -1625,6 +1645,61 @@ class AntagonisticSelectionTest(SelectionCase):
             entries=entries,
         )
         return selection
+
+    def test_no_agent_label_skips_antagonistic_scan_and_is_counted(self) -> None:
+        """A scan skips an opted-out pull request but keeps an unlabelled one."""
+        self.add_bot("alpha", 1)
+        self.add_bot("beta", 2, labels={"nodes": [{"name": "no-agent"}]})
+        selection = self.run_antagonistic()
+        self.assertEqual(
+            [entry["key"] for entry in selection["pull_requests"]], ["alpha-1"]
+        )
+        self.assertEqual(selection["skip_counts"]["no_agent"], 1)
+        self.assertEqual(
+            list(selection["skip_counts"]),
+            list(rules.SKIP_REASONS),
+        )
+        self.assertEqual(selection["skipped"][0]["reason"], "no_agent")
+
+    def test_no_agent_label_skips_a_named_antagonistic_pull_request(self) -> None:
+        """Naming a pull request does not lift the maintainer's opt-out."""
+        self.add_bot("alpha", 1, labels={"nodes": [{"name": "no-agent"}]})
+        selection = self.run_antagonistic("--pull-requests", "alpha#1")
+        self.assert_only_skip(selection, "no_agent")
+
+    def test_no_agent_label_match_is_case_insensitive(self) -> None:
+        """A mixed-case opt-out label skips an antagonistic pull request."""
+        self.add_bot("alpha", 1, labels={"nodes": [{"name": "No-Agent"}]})
+        selection = self.run_antagonistic("--pull-requests", "alpha#1")
+        self.assert_only_skip(selection, "no_agent")
+
+    def test_no_agent_label_after_first_page_skips_antagonistic_pull_request(
+        self,
+    ) -> None:
+        """A later-page opt-out applies to scans and named dispatches."""
+        labels = [{"name": f"label-{index}"} for index in range(50)]
+        labels.append({"name": "no-agent"})
+        self.add_bot("alpha", 1, labels={"nodes": labels})
+        self.add_bot("beta", 2)
+
+        selection = self.run_antagonistic()
+        self.assertEqual(
+            [entry["key"] for entry in selection["pull_requests"]], ["beta-2"]
+        )
+        self.assertEqual(selection["skip_counts"]["no_agent"], 1)
+        self.assertEqual(selection["skipped"][0]["reason"], "no_agent")
+
+        named = self.run_antagonistic("--pull-requests", "alpha#1")
+        self.assert_only_skip(named, "no_agent")
+
+    def test_no_agent_label_does_not_skip_approve_mode(self) -> None:
+        """The pull request opt-out applies to antagonistic mode alone."""
+        self.gh.add("alpha", 1, labels={"nodes": [{"name": "no-agent"}]})
+        selection, _, _ = self.run_main()
+        self.assertEqual(
+            [entry["key"] for entry in selection["pull_requests"]], ["alpha-1"]
+        )
+        self.assertEqual(selection["skip_counts"]["no_agent"], 0)
 
     def test_a_settled_refusal_waits_for_reassess(self) -> None:
         """The report's ledger skips a settled refusal; a failure is retried."""

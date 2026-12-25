@@ -30,9 +30,14 @@ organisation, in two modes:
   that a maintainer takes over. A live run posts one comment on each
   pull request it takes for review, before the session starts, and
   when it leaves a named or selected pull request without a review,
-  it posts one notice comment saying why. A dispatch with `review_human_authors`
-  on also reviews the named pull requests that an OWNER or MEMBER
-  opened; those never go back for a revision round.
+  it posts one notice comment saying why. A pull request carrying a
+  case-insensitive `no-agent` label opts out of this mode, even when
+  named. The live gate checks it again before posting, so a
+  label added during the session also prevents a review and hand-back.
+  Remove it to resume review. A dispatch with
+  `review_human_authors` on also reviews the
+  named pull requests that an OWNER or MEMBER opened; those never go
+  back for a revision round.
 
 ## 📚 Documentation
 
