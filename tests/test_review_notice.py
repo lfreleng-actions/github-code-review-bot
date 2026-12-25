@@ -78,11 +78,20 @@ def comment(
     head: str = HEAD,
     run: int = RUN,
     *,
+    model: str = "gpt-6-astra",
     login: str = f"{APP}[bot]",
     kind: str = "Bot",
 ) -> dict[str, Any]:
     """An issue comment carrying a notice as this module writes it."""
-    body = text.notice_body(reason, head, f"{APP}[bot]", RUN_URL, run, WORKFLOW)
+    body = text.notice_body(
+        reason,
+        head,
+        f"{APP}[bot]",
+        RUN_URL,
+        run,
+        WORKFLOW,
+        model if reason == "model_unavailable" else None,
+    )
     return {"user": {"login": login, "type": kind}, "body": body}
 
 
@@ -206,6 +215,7 @@ class ClassificationTest(unittest.TestCase):
         """A rule added later fails here until someone classifies it."""
         self.assertEqual(text.NOTIFYING | text.SILENT, frozenset(rules.SKIP_REASONS))
         self.assertFalse(text.NOTIFYING & text.SILENT)
+        self.assertTrue({"model_unavailable", "session_failed"} <= text.OWN_REASONS)
 
     def test_the_review_feedback_rules_owe_no_notice(self) -> None:
         """They hold back a scan alone, so no named pull request meets them."""
@@ -237,10 +247,40 @@ class ClassificationTest(unittest.TestCase):
         for reason in text.SENTENCES:
             with self.subTest(reason=reason):
                 body = text.notice_body(
-                    reason, HEAD, f"{APP}[bot]", RUN_URL, RUN, WORKFLOW
+                    reason,
+                    HEAD,
+                    f"{APP}[bot]",
+                    RUN_URL,
+                    RUN,
+                    WORKFLOW,
+                    "gpt-6-astra" if reason == "model_unavailable" else None,
                 )
                 self.assertNotIn("unreviewed", body)
                 self.assertIn(f"this run posted no review of head `{HEAD[:12]}`", body)
+
+    def test_new_failure_reasons_explain_cause_and_how_to_ask_again(self) -> None:
+        """Only the selected model and fixed guidance reach either notice."""
+        unavailable = text.notice_body(
+            "model_unavailable",
+            HEAD,
+            f"{APP}[bot]",
+            RUN_URL,
+            RUN,
+            WORKFLOW,
+            "gpt-6-astra",
+        )
+        self.assertIn(
+            "model `gpt-6-astra` is not available to the review bot's Copilot account",
+            unavailable,
+        )
+        self.assertIn("with `reassess` on and another `model`", unavailable)
+        self.assertIn("or change the default", unavailable)
+        failed = text.notice_body(
+            "session_failed", HEAD, f"{APP}[bot]", RUN_URL, RUN, WORKFLOW
+        )
+        self.assertIn("failed before it produced a review", failed)
+        self.assertIn("with `reassess` on", failed)
+        self.assertIn(f"[run]({RUN_URL})", failed)
 
     def test_the_round_cap_sentence_says_how_to_allow_more(self) -> None:
         """No fixed number: a cap may be raised, so the notice names both ways."""
@@ -276,8 +316,11 @@ class ListFromSelectionTest(Case):
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
-    def matrix(self, path: Path) -> list[dict[str, Any]]:
+    def matrix(
+        self, path: Path, results_dir: Path | None = None
+    ) -> list[dict[str, Any]]:
         """Run ``list`` on a selection and return the matrix entries."""
+        results = [] if results_dir is None else ["--results", str(results_dir)]
         code, out, _ = run(
             [
                 "list",
@@ -287,10 +330,52 @@ class ListFromSelectionTest(Case):
                 str(self.authors),
                 "--selection",
                 str(path),
+                *results,
             ]
         )
         self.assertEqual(code, 0)
         return listed(out)
+
+    def results(
+        self, *items: tuple[int, str, str, str], unverified: set[int] | None = None
+    ) -> Path:
+        """Write verified apply-result fixtures for selected keys."""
+        directory = self.root / "results"
+        directory.mkdir()
+        artifacts: list[dict[str, Any]] = []
+        unverified_numbers = unverified or set()
+        for number, cause, summary, artifact_name in items:
+            key = f"repo-{number}"
+            result_dir = directory / artifact_name
+            result_dir.mkdir()
+            result = {
+                "schema": 1,
+                "key": key,
+                "repository": REPO,
+                "number": number,
+                "head_sha": HEAD,
+                "verdict": "refused",
+                "dry_run": False,
+                "run_attempt": 1,
+                "session_failure": cause,
+                "summary": summary,
+            }
+            (result_dir / "result.json").write_text(
+                json.dumps(result), encoding="utf-8"
+            )
+            artifacts.append(
+                {
+                    "directory": artifact_name,
+                    "key": key,
+                    "attempt": 1,
+                    "verified": number not in unverified_numbers,
+                }
+            )
+        (directory / "provenance.json").write_text(
+            json.dumps({"schema": 1, "artifacts": artifacts, "notes": []}),
+            encoding="utf-8",
+        )
+        return directory
 
     @staticmethod
     def entry(number: int, head: str = HEAD, repo: str = REPO) -> dict[str, Any]:
@@ -331,6 +416,66 @@ class ListFromSelectionTest(Case):
         """The review landed, so nothing is owed."""
         self.gh.reviews = {1: [review()]}
         self.assertEqual(self.matrix(self.selection(self.entry(1))), [])
+
+    def test_verified_session_failure_selects_only_its_closed_cause(self) -> None:
+        """A result's cause is used, but its summary and model text are not."""
+        selected = {**self.entry(3), "key": "repo-3"}
+        path = self.selection(selected, model="gpt-6-astra")
+        planted = "**markdown** @everyone [link](https://evil.example/) fake-model-99"
+        results = self.results((3, "model_unavailable", planted, "apply-3"))
+        item = self.matrix(path, results)[0]
+        self.assertEqual(item["reason"], "model_unavailable")
+        self.assertEqual(item["model"], "gpt-6-astra")
+        body = text.notice_body(
+            item["reason"],
+            item["head_sha"],
+            f"{APP}[bot]",
+            RUN_URL,
+            RUN,
+            WORKFLOW,
+            item["model"],
+        )
+        for fragment in ("**markdown**", "@everyone", "evil.example", "fake-model-99"):
+            self.assertNotIn(fragment, body)
+
+    def test_a_failure_notice_is_left_out_after_this_app_reviews_the_head(self) -> None:
+        """A later review suppresses a cause-specific notice during listing."""
+        selected = [
+            {**self.entry(8), "key": "repo-8"},
+            {**self.entry(9), "key": "repo-9"},
+        ]
+        path = self.selection(*selected, model="gpt-6-astra")
+        results = self.results(
+            (8, "session_failed", "untrusted", "apply-8"),
+            (9, "model_unavailable", "untrusted", "apply-9"),
+        )
+        self.gh.reviews = {8: [review()], 9: [review()]}
+        self.assertEqual(self.matrix(path, results), [])
+
+    def test_session_failed_cause_and_unreadable_cause_fallback(self) -> None:
+        """A verified generic failure is named; an invalid cause stays no_review."""
+        failed = {**self.entry(4), "key": "repo-4"}
+        invalid = {**self.entry(5), "key": "repo-5"}
+        missing = {**self.entry(6), "key": "repo-6"}
+        unchecked = {**self.entry(7), "key": "repo-7"}
+        path = self.selection(failed, invalid, missing, unchecked)
+        results = self.results(
+            (4, "session_failed", "untrusted", "apply-4"),
+            (5, "untrusted cause", "planted", "apply-5"),
+            (6, "session_missing", "unreadable", "apply-6"),
+            (7, "model_unavailable", "unverified", "apply-7"),
+            unverified={7},
+        )
+        entries = self.matrix(path, results)
+        self.assertEqual(
+            [(item["number"], item["reason"]) for item in entries],
+            [
+                (4, "session_failed"),
+                (5, "no_review"),
+                (6, "no_review"),
+                (7, "no_review"),
+            ],
+        )
 
     def test_an_unreadable_history_keeps_the_entry(self) -> None:
         """The selection vouches for it; post reads again."""
@@ -597,6 +742,8 @@ class PostTest(Case):
             "--workflow-repository": WORKFLOW,
             "--summary": str(self.summary),
         }
+        if reason == "model_unavailable":
+            options["--model"] = "gpt-6-astra"
         options.update(overrides)
         argv = ["post", *[part for pair in options.items() for part in pair]]
         code, out, _ = run(argv)
@@ -645,17 +792,58 @@ class PostTest(Case):
         self.assertIn("reason=human_author", self.gh.writes[0]["body"])
         self.assertIn("posted", out)
 
-    def test_a_refusal_posts_on_a_closed_pull_request_and_a_reviewed_head(
-        self,
-    ) -> None:
-        """Only ``no_review`` lapses when the pull request closes or is reviewed."""
+    def test_session_failure_notices_name_the_cause(self) -> None:
+        """A session failure uses fixed copy and the passed selection model."""
+        for reason, expected in (
+            ("model_unavailable", "model `gpt-6-astra` is not available"),
+            ("session_failed", "failed before it produced a review"),
+        ):
+            with self.subTest(reason=reason):
+                self.gh.writes = []
+                code, _ = self.post(reason)
+                self.assertEqual(code, 0)
+                self.assertIn(expected, self.gh.writes[0]["body"])
+                self.assertIn("with `reassess` on", self.gh.writes[0]["body"])
+
+    def test_unavailable_model_notices_deduplicate_per_model(self) -> None:
+        """A different unavailable model on the same head still gets a notice."""
+        self.gh.comments = [comment("model_unavailable", model="gpt-6-astra")]
+        code, _ = self.post("model_unavailable", **{"--model": "claude-x"})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.gh.writes), 1)
+        self.assertIn("model `claude-x`", self.gh.writes[0]["body"])
+
+        self.gh.comments = [comment("model_unavailable", model="claude-x")]
+        self.gh.writes = []
+        code, out = self.post("model_unavailable", **{"--model": "claude-x"})
+        self.assertEqual(code, 0)
+        self.assertEqual(self.gh.writes, [])
+        self.assertIn("already posted", out)
+
+    def test_selected_head_notices_lapse_when_closed_or_reviewed(self) -> None:
+        """A closed PR or a landed review suppresses selected-head outcomes."""
         cases: list[tuple[str, dict[int, list[dict[str, Any]]]]] = [
             ("CLOSED", {}),
             ("OPEN", {7: [review()]}),
             ("MERGED", {7: [review()]}),
         ]
-        for reason in sorted(text.NOTIFYING | {"selection_failed"}):
+        for reason in sorted(text.SELECTED_HEAD_REASONS):
             for state, reviews in cases:
+                with self.subTest(reason=reason, state=state, reviewed=bool(reviews)):
+                    self.gh.states[7] = live(state=state)
+                    self.gh.reviews = reviews
+                    self.gh.comments = []
+                    self.gh.writes = []
+                    self.assertEqual(self.post(reason)[0], 0)
+                    self.assertEqual(self.gh.writes, [])
+
+    def test_refused_selection_notices_still_ignore_state_and_review(self) -> None:
+        """A selection refusal remains owed regardless of live state or review."""
+        for reason in ("selection_failed", "closed"):
+            for state, reviews in (
+                ("CLOSED", {}),
+                ("OPEN", {7: [review()]}),
+            ):
                 with self.subTest(reason=reason, state=state, reviewed=bool(reviews)):
                     self.gh.states[7] = live(state=state)
                     self.gh.reviews = reviews

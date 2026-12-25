@@ -30,92 +30,21 @@ import review_comments as comments
 import review_files as files
 import review_recovery as recovery
 import selection_rules as rules
+from comment_check import (
+    SCHEMA,
+    SOURCE,
+    run_check,
+    validated_check,
+)
 from selection_inputs import bot_identity
 from selection_rules import live_author_reason, reviewed_by, rounds_by
 
-SCHEMA = 1
 # The only review event this mode sends. GitHub also accepts APPROVE
 # and REQUEST_CHANGES; neither appears in this module.
 EVENT = "COMMENT"
-SOURCE = "comment_review"
 UNPROCESSABLE = 422
 OPENING = body.OPENING
 DISCLAIMER = body.DISCLAIMER
-
-
-def run_check(args: argparse.Namespace) -> None:
-    """Offline check: verdict, target and the anchor of every comment."""
-    selection = files.load_json(
-        args.selection, evidence.MAX_EVIDENCE_BYTES, "selection"
-    )
-    files.require_mode(selection, comments.MODE, "selection")
-    entry = files.find_entry(selection, args.key)
-    verdict: dict[str, Any] | None = None
-    failure: str | None = str(args.failure) if args.failure else None
-    # Whether the final message of a session whose agent step succeeded
-    # was read; a refusal of one is settled (see comments.check). The
-    # artifact uploads after a timeout or a CLI failure too, so a
-    # summary alone does not show the session completed, and a blank
-    # one is a session that left no message.
-    read = False
-    if failure is None:
-        text, failure = files.read_summary(args.session_dir)
-        if text is not None:
-            read = args.agent_outcome == "success" and bool(text.strip())
-            verdict, failure = files.parse_verdict(text, comments.extract_verdict)
-    if failure is not None:
-        files.note(
-            SOURCE, f"no usable verdict: {github.safe_message(ValueError(failure))}"
-        )
-    check = comments.check(
-        entry,
-        verdict,
-        failure=failure,
-        usage=files.read_usage(args.session_dir, SOURCE),
-        read=read,
-    )
-    files.write_json(args.output, check)
-    args.summary.parent.mkdir(parents=True, exist_ok=True)
-    args.summary.write_text(body.summary_markdown(check), encoding="utf-8")
-    print(f"commentable={'true' if check['commentable'] else 'false'}")
-    print(f"comments={body.finding_count(check)}")
-
-
-def validated_check(path: Path) -> dict[str, Any]:
-    """Load check.json and confirm the fields the comment command acts on."""
-    check = files.load_json(path, files.MAX_CHECK_BYTES, "check")
-    if check.get("schema") != SCHEMA:
-        raise ValueError("check.json has an unknown schema")
-    files.require_mode(check, comments.MODE, "check.json")
-    repository = github.require_str(check, "repository", "check.json")
-    if not github.REPO_RE.fullmatch(repository):
-        raise ValueError("check.json repository is malformed")
-    github.require_int(check, "number", "check.json")
-    files.require_comparison(check, "check.json")
-    capped = check.get("capped")
-    if type(capped) is not int or capped < 0:
-        raise ValueError("check.json capped is not a count")
-    if not isinstance(check.get("summary_finding"), bool):
-        raise ValueError("check.json summary_finding is not a boolean")
-    for key in ("comments", "unplaced"):
-        raw = check.get(key)
-        if not isinstance(raw, list):
-            raise ValueError(f"check.json {key} is not a list")
-        for item in cast("list[Any]", raw):
-            if not isinstance(item, dict):
-                raise ValueError("check.json carries a malformed comment")
-            comment = cast("dict[str, Any]", item)
-            github.require_str(comment, "path", "check.json comment")
-            github.require_int(comment, "line", "check.json comment")
-            start = comment.get("start_line")
-            if start is not None and (
-                type(start) is not int or not 0 < start < int(comment["line"])
-            ):
-                raise ValueError("check.json comment has an invalid start_line")
-            github.require_str(comment, "body", "check.json comment")
-            if comment.get("severity") not in comments.SEVERITIES:
-                raise ValueError("check.json comment has an unknown severity")
-    return check
 
 
 def handback_due(
@@ -366,6 +295,7 @@ def run_comment(args: argparse.Namespace) -> None:
         "verdict": "refused",
         "tier": None,
         "reasons": list(cast("list[str]", check.get("reasons") or [])),
+        "session_failure": check.get("session_failure"),
         "summary": check.get("summary"),
         "findings": [],
         "comment_count": body.finding_count(check),

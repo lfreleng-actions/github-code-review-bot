@@ -19,6 +19,7 @@ from typing import Any, cast
 
 import review_policy as policy
 from comment_markdown import comment_text
+from review_files import SESSION_FAILURES
 from review_policy import Rejected
 
 SCHEMA = 1
@@ -234,6 +235,7 @@ def check(
     verdict: dict[str, Any] | None,
     *,
     failure: str | None = None,
+    session_failure: str | None = None,
     usage: dict[str, Any] | None = None,
     read: bool = False,
 ) -> dict[str, Any]:
@@ -275,6 +277,8 @@ def check(
         if not commentable:
             reasons = ["every proposed finding read was malformed; nothing to post"]
     premium_requests, agent_seconds = policy.usage_numbers(usage)
+    if session_failure is not None and session_failure not in SESSION_FAILURES:
+        raise ValueError("unknown session failure")
     return {
         "schema": SCHEMA,
         "mode": MODE,
@@ -288,6 +292,7 @@ def check(
         "title": policy.sanitise(entry.get("title"), policy.MAX_TITLE_CHARS),
         "commentable": commentable,
         "settled": read and not commentable,
+        "session_failure": session_failure,
         "reasons": reasons,
         "summary": "" if verdict is None else verdict["summary"],
         "summary_finding": verdict is not None and verdict["summary_finding"] is True,
