@@ -1504,6 +1504,7 @@ jobs:
               url: ($usage.url | text), title: ($usage.title | text),
               head_sha: $head, verdict: "failed", tier: null,
               reasons: [$reason], summary: null, findings: [],
+              session_failure: null,
               injection_attempts: [], review_url: null,
               dry_run: $dry, run_attempt: $attempt,
               premium_requests: ($usage.premium_requests | number),
@@ -2014,6 +2015,24 @@ jobs:
             --directory evidence --expect "selection.json=$SELECTION_SHA" \
             --expect "ledger.json=$LEDGER_SHA"
 
+      # A missing or unreadable result only loses its cause: the notice
+      # lister keeps every selected head and falls back to no_review.
+      - name: 'Gather verified apply results'
+        if: needs.select.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          REPOSITORY: "${{ github.repository }}"
+          RUN_ID: "${{ github.run_id }}"
+          RUN_ATTEMPT: "${{ github.run_attempt }}"
+          NAMESPACE: "${{ needs.select.outputs.namespace }}"
+        run: |
+          python3 review-assets/scripts/result_fetch.py \
+            --repository "$REPOSITORY" --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" --namespace "$NAMESPACE" \
+            --selection evidence/selection.json --output results
+
       # Page 0 alone. The bound on named pull requests makes a second
       # page impossible, so one fails the job rather than lose it.
       - name: 'List missing reviews'
@@ -2026,13 +2045,15 @@ jobs:
         run: |
           if [ "$SELECTED" = success ]; then
             source=(--selection evidence/selection.json)
+            results=(--results results)
           else
             source=(--pull-requests "$PULL_REQUESTS")
+            results=()
           fi
           mkdir -p artefacts
           python3 review-assets/scripts/review_notice.py list --org "$ORG" \
             --bot-authors-file review-assets/config/antagonistic-authors.txt \
-            "${source[@]}" > artefacts/notices.txt
+            "${source[@]}" "${results[@]}" > artefacts/notices.txt
           pages="$(sed -n 's/^pages=//p' artefacts/notices.txt)"
           [[ "$pages" =~ ^[0-9]+$ ]] || {
             echo '::error::the notice list gave no page count'; exit 1; }
@@ -2104,6 +2125,7 @@ jobs:
           NUMBER: "${{ matrix.number }}"
           HEAD_SHA: "${{ matrix.head_sha }}"
           REASON: "${{ matrix.reason }}"
+          MODEL: "${{ matrix.model }}"
         run: |
           [[ "$ASSETS_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$KEY" =~ ^[A-Za-z0-9_.-]+$ ]]
@@ -2115,6 +2137,11 @@ jobs:
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REASON" =~ ^[a-z_]+$ ]]
+          if [ "$REASON" = model_unavailable ]; then
+            [[ "$MODEL" =~ ^[a-z0-9.-]{1,100}$ ]]
+          else
+            [ -z "$MODEL" ]
+          fi
 
       - name: 'Checkout notice poster'
         # yamllint disable-line rule:line-length
@@ -2157,6 +2184,7 @@ jobs:
           NUMBER: "${{ matrix.number }}"
           HEAD_SHA: "${{ matrix.head_sha }}"
           REASON: "${{ matrix.reason }}"
+          MODEL: "${{ matrix.model }}"
           BOT_SLUG: "${{ steps.notice-token.outputs.app-slug }}"
           RUN_ID: "${{ github.run_id }}"
           # yamllint disable-line rule:line-length
@@ -2165,7 +2193,8 @@ jobs:
         run: |
           python3 review-assets/scripts/review_notice.py post \
             --repository "$REPOSITORY" --number "$NUMBER" \
-            --head "$HEAD_SHA" --reason "$REASON" --bot-slug "$BOT_SLUG" \
+            --head "$HEAD_SHA" --reason "$REASON" --model "$MODEL" \
+            --bot-slug "$BOT_SLUG" \
             --bot-authors-file review-assets/config/antagonistic-authors.txt \
             --run-id "$RUN_ID" --run-url "$RUN_URL" \
             --workflow-repository "$WORKFLOW_REPOSITORY" \
