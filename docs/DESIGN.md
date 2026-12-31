@@ -2971,9 +2971,10 @@ notice and posts each one; two jobs at the end of
   `model_unavailable`, the selected model; it takes the notice as
   posted when it finds one, and never sends again.
 - **The body.** Fixed text and values the script validated: the
-  head, the run URL, the workflow repository, the bot login and the
-  reason. It holds no text from the pull request, a session, a
-  verdict, a result file or a check. Its marker uses this format:
+  head, the run URL, the workflow repository, the bot login, the
+  reason and, for `model_unavailable`, the selected model. It holds no
+  text from the pull request, a session, a verdict, a result file or a
+  check. Its marker uses this format:
 
   ```text
   <!-- antagonistic-notice reason=REASON [model=MODEL] head=SHA run=RUN_ID -->
