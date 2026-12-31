@@ -25,6 +25,7 @@ from review_policy import Rejected
 
 MAX_CHECK_BYTES = 1024 * 1024
 MAX_REF_CHARS = 100
+SESSION_FAILURES = frozenset({"model_unavailable", "session_failed", "session_missing"})
 
 
 def note(source: str, message: str) -> None:

@@ -143,6 +143,7 @@ class CheckResultTest(unittest.TestCase):
             {"number": True},
             {"head_sha": "abc"},
             {"dry_run": "no"},
+            {"session_failure": "arbitrary text"},
         ]
         for overrides in bad:
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
@@ -491,6 +492,30 @@ class ReportShapeTest(unittest.TestCase):
         self.assertLess(rendered.index("ci_failing"), rendered.index("| draft |"))
         self.assertIn("Premium requests: 4.5; agent seconds: 126.", rendered)
         self.assertIn("Ledger entries: 1.", rendered)
+
+    def test_antagonistic_row_shows_the_session_failure_reason(self) -> None:
+        """A model failure's fixed reason appears in the result row."""
+        result = make_result(
+            verdict="refused",
+            tier=None,
+            comment_count=0,
+            review_url=None,
+            session_failure="model_unavailable",
+            reasons=[
+                "the review session failed: model gpt-6-astra is not available "
+                "to the review account"
+            ],
+        )
+        selection = make_selection(mode="antagonistic")
+        rendered = report.render_markdown(
+            report.build_report(selection, [result], 0), selection, []
+        )
+        self.assertIn("model_unavailable: the review session failed:", rendered)
+        self.assertIn(
+            "the review session failed: model gpt-6-astra is not available "
+            "to the review account",
+            rendered,
+        )
 
     def test_empty_sections_say_none(self) -> None:
         """No results and no skips render as ``None.``, not empty tables."""
